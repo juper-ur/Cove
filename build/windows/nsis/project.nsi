@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 
 ####
 ## Please note: Template replacements don't work in this file. They are provided with default defines like
@@ -33,6 +33,10 @@ Unicode true
 ####
 ## Include the wails tools
 ####
+# 安装界面使用中文：覆盖 wails_tools.nsh 中的默认英文提示（该文件由 wails3 生成，不直接修改）
+!define WAILS_WIN10_REQUIRED "本产品仅支持 Windows 10（Server 2016）及以上版本。"
+!define WAILS_ARCHITECTURE_NOT_SUPPORTED "当前 Windows 架构不支持安装本产品。"
+!define WAILS_INSTALL_WEBVIEW_DETAILPRINT "正在安装：WebView2 Runtime"
 !include "wails_tools.nsh"
 
 # The version information for this two must consist of 4 parts
@@ -65,7 +69,7 @@ ManifestDPIAware true
 
 !insertmacro MUI_UNPAGE_INSTFILES # Uninstalling page
 
-!insertmacro MUI_LANGUAGE "English" # Set the Language of the installer
+!insertmacro MUI_LANGUAGE "SimpChinese" # 安装程序界面语言：简体中文
 
 ## The following two statements can be used to sign the installer and the uninstaller. The path to the binaries are provided in %1
 #!uninstfinalize 'signtool --file "%1"'

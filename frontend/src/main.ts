@@ -1741,6 +1741,17 @@ function disconnectActiveSession(): void {
     void ConnectionService.Disconnect(activeID).catch((err: unknown) => showToast(String(err)));
 }
 
+async function showAboutDialog(): Promise<void> {
+    let version = "";
+    try {
+        version = await UpdateService.CurrentVersion();
+    } catch {
+        version = "";
+    }
+    const versionText = version === "" ? "" : ` ${version}`;
+    showToast(`SSH Terminal${versionText} · Windows SSH 客户端 · Wails v3`);
+}
+
 const MENU_DEFINITIONS: MenuDefinition[] = [
     {
         id: "file",
@@ -1813,7 +1824,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
                 label: "操作说明",
                 action: () => showToast("双击主机连接；右键主机打开菜单；拖动侧栏右缘调宽；顶部菜单可切换终端主题。"),
             },
-            { label: "关于 SSH Terminal", action: () => showToast("SSH Terminal 0.1.0 · Windows SSH 客户端 · Wails v3") },
+            { label: "关于 SSH Terminal", action: () => { void showAboutDialog(); } },
         ],
     },
 ];

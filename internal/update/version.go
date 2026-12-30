@@ -8,7 +8,7 @@ import (
 )
 
 // Version 是当前应用版本号；发版时需与 build/config.yml 中的 info.version 保持一致。
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 // NormalizeVersion 去掉版本号前缀 v/V 以及构建元数据（+ 之后的内容）。
 func NormalizeVersion(version string) string {
