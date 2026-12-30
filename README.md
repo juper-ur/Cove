@@ -17,21 +17,40 @@ Windows 桌面 SSH 终端客户端，Go 后端使用 `golang.org/x/crypto/ssh`�
 
 ## 构建前准备（Windows）
 
-Go 1.26.12 与 `wails3` v3.0.0 已安装；构建依赖 Git Bash 的 POSIX 工具与 NSIS（仅打包安装包时需要）。在 PowerShell 中设置进程级 PATH：
+Go 1.26.12 与 `wails3` v3.0.0 已安装；构建依赖 Git Bash 的 POSIX 工具与 NSIS（仅打包安装包时需要）。在 PowerShell 中设置进程级 PATH（仅当前窗口生效）：
 
 ```powershell
-$env:Path = 'C:\Program Files\Git\usr\bin;' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';C:\Windows\System32\WindowsPowerShell\v1.0;C:\Users\zhang\.local\nsis-3.13\nsis-3.13\Bin';
+$env:Path = 'C:\Program Files\Git\usr\bin;' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';C:\Windows\System32\WindowsPowerShell\v1.0;' + (Join-Path $env:USERPROFILE '.local\nsis-3.13\nsis-3.13\Bin');
 $env:GOROOT = [Environment]::GetEnvironmentVariable('GOROOT','User');
-Set-Location 'D:\CODE\my-terminal\ssh-terminal';
+Set-Location '<项目目录>';   # 例如 D:\CODE\my-terminal\ssh-terminal
 ```
 
-## 常用命令
+## 构建与打包命令
 
 ```powershell
+# 1. 开发模式（编译 Go 后端 + 启动 Vite + 打开桌面窗口）
 wails3 dev;
+
+# 2. 修改 Go 服务或 DTO 后重新生成 TypeScript 绑定
+New-Item -ItemType Directory -Force -Path 'frontend\dist' | Out-Null;
+wails3 generate bindings -clean=true -ts -i;
+
+# 3. 前端 TypeScript 类型检查
+Set-Location frontend;
+npx tsc --noEmit;
+Set-Location ..;
+
+# 4. 后端单元测试与严格静态检查
 go test ./...;
 golangci-lint run ./...;
+
+# 5. 修改 build/config.yml 版本号后刷新构建资产（图标、清单、NSIS 版本信息）
+wails3 task common:update:build-assets;
+
+# 6. 构建便携版可执行文件
 wails3 build;
+
+# 7. 生成 NSIS 安装包（需要 PATH 中能找到 makensis）
 wails3 package;
 ```
 
@@ -49,7 +68,7 @@ wails3 package;
 
 ## 主机密钥与凭据
 
-- 首次连接时应用会先获取服务端主机密钥指纹并弹窗确认，用户确认后才写入 `os.UserConfigDir()` 下的 `ssh-terminal\known_hosts`（Windows 通常为 `C:\Users\zhang\AppData\Roaming\ssh-terminal\known_hosts`）；若检测到既有密钥变更则直接拒绝连接，防止中间人攻击。
+- 首次连接时应用会先获取服务端主机密钥指纹并弹窗确认，用户确认后才写入 `os.UserConfigDir()` 下的 `ssh-terminal\known_hosts`（Windows 为 `%APPDATA%\ssh-terminal\known_hosts`）；若检测到既有密钥变更则直接拒绝连接，防止中间人攻击。
 - 主机配置（名称、地址、端口、用户名、认证方式、私钥路径、文件夹、导入来源）保存在同目录 `profiles.json`，不包含口令。
 - 勾选「记住口令」后，口令与私钥口令存入凭据保险库：随机数据密钥（DEK）保存在 Windows 凭据管理器（`go-keyring`，服务名 `ssh-terminal-vault`），凭据用 AES-256-GCM 加密后写入同目录 `vault.db`（SQLite，纯 Go 驱动），AAD 绑定主机 ID，密文被挪用到其他条目会解密失败；打开应用时自动清零内存中的 DEK 与临时明文缓冲。
 - 升级自旧版时，启动会自动把旧 `credentials.json`（DPAPI）中的条目迁移到 `vault.db`，成功后旧文件改名为 `credentials.json.migrated` 备份；若系统钥匙串不可用则回退到旧 DPAPI 存储并在日志中告警。
