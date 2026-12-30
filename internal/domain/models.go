@@ -98,3 +98,38 @@ type HostKeyInfo struct {
 	Known       bool   `json:"known"`
 	Changed     bool   `json:"changed"`
 }
+
+// UpdateInfo 描述一次更新检查的结果。
+type UpdateInfo struct {
+	Available      bool   `json:"available"`
+	CurrentVersion string `json:"currentVersion"`
+	LatestVersion  string `json:"latestVersion"`
+	ReleaseNotes   string `json:"releaseNotes,omitempty"`
+	PublishedAt    string `json:"publishedAt,omitempty"`
+	Size           int64  `json:"size,omitempty"`
+	AssetName      string `json:"assetName,omitempty"`
+}
+
+// UpdateStage 表示更新流程所处阶段。
+type UpdateStage string
+
+const (
+	// UpdateStageDownloading 正在下载安装包。
+	UpdateStageDownloading UpdateStage = "downloading"
+	// UpdateStageVerifying 正在校验安装包完整性。
+	UpdateStageVerifying UpdateStage = "verifying"
+	// UpdateStageInstalling 正在启动安装程序。
+	UpdateStageInstalling UpdateStage = "installing"
+	// UpdateStageError 更新过程中发生错误。
+	UpdateStageError UpdateStage = "error"
+)
+
+// UpdateProgress 是更新流程推送给前端的进度事件载荷。
+type UpdateProgress struct {
+	Stage         UpdateStage `json:"stage"`
+	LatestVersion string      `json:"latestVersion,omitempty"`
+	Written       int64       `json:"written"`
+	Total         int64       `json:"total"`
+	Percent       int         `json:"percent"`
+	Message       string      `json:"message,omitempty"`
+}

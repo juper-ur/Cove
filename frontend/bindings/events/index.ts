@@ -18,3 +18,8 @@ export const SessionState = "session:state";
  */
 export const TerminalOutput = "terminal:output";
 
+/**
+ * Name of the custom event "update:progress".
+ */
+export const UpdateProgress = "update:progress";
+

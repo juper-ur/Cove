@@ -111,3 +111,58 @@ export interface TerminalOutput {
     "sessionId": string;
     "data": string;
 }
+
+/**
+ * UpdateInfo 描述一次更新检查的结果。
+ */
+export interface UpdateInfo {
+    "available": boolean;
+    "currentVersion": string;
+    "latestVersion": string;
+    "releaseNotes"?: string;
+    "publishedAt"?: string;
+    "size"?: number;
+    "assetName"?: string;
+}
+
+/**
+ * UpdateProgress 是更新流程推送给前端的进度事件载荷。
+ */
+export interface UpdateProgress {
+    "stage": UpdateStage;
+    "latestVersion"?: string;
+    "written": number;
+    "total": number;
+    "percent": number;
+    "message"?: string;
+}
+
+/**
+ * UpdateStage 表示更新流程所处阶段。
+ */
+export enum UpdateStage {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * UpdateStageDownloading 正在下载安装包。
+     */
+    UpdateStageDownloading = "downloading",
+
+    /**
+     * UpdateStageVerifying 正在校验安装包完整性。
+     */
+    UpdateStageVerifying = "verifying",
+
+    /**
+     * UpdateStageInstalling 正在启动安装程序。
+     */
+    UpdateStageInstalling = "installing",
+
+    /**
+     * UpdateStageError 更新过程中发生错误。
+     */
+    UpdateStageError = "error",
+};

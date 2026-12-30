@@ -14,6 +14,7 @@ declare module "@wailsio/runtime" {
         interface CustomEvents {
             "session:state": domain$0.SessionInfo;
             "terminal:output": domain$0.TerminalOutput;
+            "update:progress": domain$0.UpdateProgress;
         }
     }
 }

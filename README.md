@@ -8,8 +8,9 @@ Windows 桌面 SSH 终端客户端，Go 后端使用 `golang.org/x/crypto/ssh`�
 - `internal/store`：主机配置 JSON 持久化（原子写入）+ `known_hosts` 路径管理
 - `internal/sshclient`：SSH 连接、known_hosts 校验、PTY 与窗口尺寸同步、输出流泵
 - `internal/session`：多会话状态机与事件发布
-- `internal/adapter`：Wails 事件总线适配器
-- `internal/service`：面向前端的 `ProfileService`、`ConnectionService`、`WindowService`
+- `internal/update`：GitHub Releases 更新检查、NSIS 安装包下载、SHA256 校验与静默安装
+- `internal/adapter`：Wails 事件总线适配器（终端输出、会话状态、更新进度）
+- `internal/service`：面向前端的 `ProfileService`、`ConnectionService`、`WindowService`、`UpdateService`
 - `main.go`：应用装配、原生菜单、系统托盘与多窗口
 
 ## 构建前准备（Windows）
@@ -32,11 +33,11 @@ wails3 build;
 wails3 package;
 ```
 
-产物位于 `bin/ssh-terminal.exe`（便携版）与 `bin/ssh-terminal-amd64-installer.exe`（NSIS 安装包，内含 WebView2 bootstrapper）。
+产物位于 `bin/ssh-terminal.exe`（构建中间产物）与 `bin/ssh-terminal-amd64-installer.exe`（NSIS 安装包，内含 WebView2 bootstrapper）。安装包默认按当前用户安装到 `%LOCALAPPDATA%\Programs\SSH Terminal`，不触发 UAC，便于自动更新直接替换文件；如需机器级安装可执行 `wails3 package INSTALL_SCOPE=machine;`（更新时需要管理员权限）。
 
 ## 界面操作
 
-- 顶部菜单栏集中所有菜单：「文件」（新建连接 / 新窗口 / 隐藏到托盘 / 退出）、「会话」（断开当前会话 / 断开全部会话）、「视图」（收起或展开侧栏 / 恢复默认侧栏宽度）、「终端主题」（8 套配色预设）、「帮助」（操作说明 / 关于）。
+- 顶部菜单栏集中所有菜单：「文件」（新建连接 / 新窗口 / 隐藏到托盘 / 退出）、「会话」（断开当前会话 / 断开全部会话）、「视图」（收起或展开侧栏 / 恢复默认侧栏宽度）、「终端主题」（8 套配色预设）、「帮助」（检查更新 / 操作说明 / 关于）。
 - 终端主题：午夜蓝（默认）、One Dark、Dracula、Nord、Gruvbox、Solarized Dark、Tokyo Night、Monokai；切换时同步作用于所有已打开终端与界面配色（菜单、侧栏、弹窗），选择结果保存在 localStorage，重启后保持。
 - 左侧「已保存主机」：支持按文件夹分类（在连接弹窗「文件夹」填 `生产/Web` 这样的路径即可创建多级目录，文件夹可点击折叠）、关键词搜索（名称/地址/用户名/分组）；主机项显示认证方式徽标，双击连接、右键弹出操作菜单（连接/编辑/删除）、单击不触发编辑，删除前弹确认框。
 - 左侧栏右缘可拖拽调整宽度（最小 168px、最大占窗口宽度 45%，宽度自动记忆；双击手柄或聚焦后按 Enter 恢复默认 280px，方向键可微调），拖窄后终端区域自动放大并同步 PTY 尺寸；标签栏左侧 `☰` 按钮可一键收起/展开侧栏，让终端占满工作区。
@@ -50,7 +51,20 @@ wails3 package;
 - 主机配置（名称、地址、端口、用户名、认证方式、私钥路径）保存在同目录 `profiles.json`，不包含口令。
 - 勾选「记住口令」后，口令与私钥口令用 Windows DPAPI 加密后写入同目录 `credentials.json`；密文与当前 Windows 用户及本机绑定，并混入主机 ID 作为附加熵，复制到其他用户或机器无法解密。双击已保存主机时自动读取解密并直连；删除主机配置会同步清除对应密文。
 - 未勾选「记住口令」时口令仅存在于内存，不落盘。
-- 当前支持口令与本地私钥（含带口令私钥）认证、30 秒 SSH keepalive；SSH agent 转发、SFTP 与内置更新器留待后续迭代。
+- 当前支持口令与本地私钥（含带口令私钥）认证、30 秒 SSH keepalive；SSH agent 转发与 SFTP 留待后续迭代。
+
+## 安装包与自动更新
+
+- 更新只使用 NSIS 安装包（不依赖便携版）：`internal/update` 通过 GitHub Releases API 检查 `juper-ur/ssh-terminal` 的最新正式发布，仅匹配 `build/config.yml` 版本号对应的新版本。
+- 启动 3 秒后会自动检查更新（也可在「帮助 → 检查更新」手动触发）；发现新版本时弹窗展示版本、安装包大小与更新说明，点「稍后提醒」会记住该版本不再自动提示。
+- 点击「立即更新」后：下载选中的 `*-Setup-*.exe` / `*installer*.exe` 附件到 `%TEMP%\ssh-terminal-update`，用 Release 中的 `SHA256SUMS` 校验 SHA256，校验通过后以 `/S` 静默运行安装包覆盖当前安装目录（`/D` 指向当前 exe 所在目录），随后自动重新启动应用。
+- 版本号需同时修改两处并保持一致：`build/config.yml` 的 `info.version` 与 `internal/update/version.go` 的 `Version`。
+- 发布新版本流程：
+  1. 修改上述版本号，执行 `wails3 task common:update:build-assets;` 后 `wails3 package;`。
+  2. 将 `bin\ssh-terminal-amd64-installer.exe` 复制为 `SSH-Terminal-Setup-<版本号>.exe`（含 `Setup` 或 `installer` 的 `.exe` 才会被识别）。
+  3. 生成校验文件：`Get-FileHash -Algorithm SHA256 'SSH-Terminal-Setup-0.2.0.exe' | ForEach-Object { "{0}  SSH-Terminal-Setup-0.2.0.exe" -f $_.Hash.ToLower() } | Set-Content -Encoding ascii SHA256SUMS;`（与安装包同一目录）。
+  4. 推送 tag（如 `v0.2.0`）并在 GitHub 创建正式 Release（不要勾选 Draft 或 Pre-release），上传 `SSH-Terminal-Setup-x.y.z.exe` 与 `SHA256SUMS` 两个附件。
+- 发布缺少 `SHA256SUMS` 或安装包内找不到对应校验记录时，更新会直接取消并提示原因，不会安装未校验的包。
 
 ## 文件传输（ZMODEM：rz / sz）
 

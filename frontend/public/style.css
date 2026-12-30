@@ -387,6 +387,31 @@ body.resizing .sidebar { pointer-events: none; }
 .context-menu-item.danger:hover { background: rgba(255, 107, 122, 0.16); color: #ffd7dc; }
 .context-menu-sep { height: 1px; background: var(--border); margin: 3px 4px; }
 
+/* 更新弹窗 */
+.update-versions {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    font-family: Cascadia Mono, Consolas, monospace; font-size: 12.5px; color: var(--muted);
+    margin-bottom: 10px;
+}
+.update-versions strong { color: var(--accent-text); font-weight: 600; }
+.update-notes {
+    max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+    font-size: 12.5px; line-height: 1.55; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 12px;
+}
+.update-notes:empty { display: none; }
+.update-progress { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.update-progress-bar {
+    height: 8px; border-radius: 999px; background: var(--bg);
+    border: 1px solid var(--border); overflow: hidden;
+}
+.update-progress-fill {
+    height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    transition: width 0.15s linear;
+}
+
 /* 提示条 */
 .toast {
     position: fixed; right: 16px; bottom: 40px; z-index: 80;

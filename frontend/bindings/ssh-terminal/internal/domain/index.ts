@@ -3,12 +3,15 @@
 
 export {
     AuthMethod,
-    SessionState
+    SessionState,
+    UpdateStage
 } from "./models.js";
 
 export type {
     HostKeyInfo,
     HostProfile,
     SessionInfo,
-    TerminalOutput
+    TerminalOutput,
+    UpdateInfo,
+    UpdateProgress
 } from "./models.js";

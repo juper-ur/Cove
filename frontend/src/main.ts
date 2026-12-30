@@ -8,8 +8,18 @@ import * as Zmodem from "zmodem.js";
 import * as ConnectionService from "../bindings/ssh-terminal/internal/service/connectionservice.js";
 import * as FileService from "../bindings/ssh-terminal/internal/service/fileservice.js";
 import * as ProfileService from "../bindings/ssh-terminal/internal/service/profileservice.js";
+import * as UpdateService from "../bindings/ssh-terminal/internal/service/updateservice.js";
 import * as WindowService from "../bindings/ssh-terminal/internal/service/windowservice.js";
-import { AuthMethod, type HostKeyInfo, type HostProfile, type SessionInfo, type TerminalOutput } from "../bindings/ssh-terminal/internal/domain/models.js";
+import {
+    AuthMethod,
+    UpdateStage,
+    type HostKeyInfo,
+    type HostProfile,
+    type SessionInfo,
+    type TerminalOutput,
+    type UpdateInfo,
+    type UpdateProgress,
+} from "../bindings/ssh-terminal/internal/domain/models.js";
 import * as EventNames from "../bindings/events/index.js";
 
 interface SessionView {
@@ -307,6 +317,16 @@ const statusText = el<HTMLSpanElement>("status-text");
 const statusConn = el<HTMLSpanElement>("status-conn");
 const statusSize = el<HTMLSpanElement>("status-size");
 const modal = el<HTMLDivElement>("modal");
+const updateModal = el<HTMLDivElement>("update-modal");
+const updateTitle = el<HTMLHeadingElement>("update-title");
+const updateVersions = el<HTMLDivElement>("update-versions");
+const updateNotes = el<HTMLDivElement>("update-notes");
+const updateProgressWrap = el<HTMLDivElement>("update-progress-wrap");
+const updateProgressFill = el<HTMLDivElement>("update-progress-fill");
+const updateProgressText = el<HTMLDivElement>("update-progress-text");
+const btnUpdateInstall = el<HTMLButtonElement>("btn-update-install");
+const btnUpdateLater = el<HTMLButtonElement>("btn-update-later");
+const btnUpdateClose = el<HTMLButtonElement>("btn-close-update");
 const modalTitle = el<HTMLHeadingElement>("modal-title");
 const hostKeyModal = el<HTMLDivElement>("hostkey-modal");
 const confirmModal = el<HTMLDivElement>("confirm-modal");
@@ -1432,6 +1452,9 @@ document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
         hideContextMenu();
         closeMenus();
+        if (!updateModal.classList.contains("hidden")) {
+            closeUpdateModal();
+        }
     }
 });
 window.addEventListener("blur", () => {
@@ -1471,6 +1494,174 @@ Events.On(EventNames.SessionState, (event) => {
         return;
     }
     setStatus(`会话 ${info.name} ${info.state}`);
+});
+
+// ---------- 自动更新（仅使用 NSIS 安装包） ----------
+
+const SKIP_UPDATE_KEY = "ssh-terminal.skip-update";
+let checkingUpdate = false;
+let installingUpdate = false;
+let pendingUpdate: UpdateInfo | null = null;
+
+function formatMegabytes(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) {
+        return "";
+    }
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function setUpdateButtonsEnabled(enabled: boolean): void {
+    btnUpdateInstall.disabled = !enabled;
+    btnUpdateLater.disabled = !enabled;
+    btnUpdateClose.disabled = !enabled;
+}
+
+function closeUpdateModal(): void {
+    if (installingUpdate) {
+        return;
+    }
+    if (pendingUpdate) {
+        localStorage.setItem(SKIP_UPDATE_KEY, pendingUpdate.latestVersion);
+    }
+    updateModal.classList.add("hidden");
+}
+
+function showUpdateModal(info: UpdateInfo): void {
+    pendingUpdate = info;
+    installingUpdate = false;
+    updateTitle.textContent = "发现新版本";
+    updateVersions.replaceChildren();
+
+    const current = document.createElement("span");
+    current.textContent = `当前 v${info.currentVersion}`;
+    const arrow = document.createElement("span");
+    arrow.textContent = "→";
+    const latest = document.createElement("strong");
+    latest.textContent = `最新 v${info.latestVersion}`;
+    updateVersions.append(current, arrow, latest);
+
+    const metaParts: string[] = [];
+    const size = formatMegabytes(info.size ?? 0);
+    if (size !== "") {
+        metaParts.push(`安装包 ${size}`);
+    }
+    if (info.publishedAt) {
+        metaParts.push(`发布于 ${info.publishedAt.slice(0, 10)}`);
+    }
+    if (metaParts.length > 0) {
+        const meta = document.createElement("span");
+        meta.textContent = `（${metaParts.join(" · ")}）`;
+        updateVersions.appendChild(meta);
+    }
+
+    updateNotes.textContent = info.releaseNotes?.trim() || "该版本未提供更新说明。";
+    updateProgressWrap.classList.add("hidden");
+    updateProgressFill.style.width = "0%";
+    updateProgressText.textContent = "";
+    setUpdateButtonsEnabled(true);
+    updateModal.classList.remove("hidden");
+}
+
+async function checkForUpdates(manual: boolean): Promise<void> {
+    if (checkingUpdate || installingUpdate) {
+        return;
+    }
+    checkingUpdate = true;
+    if (manual) {
+        setStatus("正在检查更新 ...");
+    }
+    try {
+        const info = await UpdateService.Check();
+        if (!info.available) {
+            if (manual) {
+                showToast(`当前已是最新版本 v${info.currentVersion}`);
+                setStatus(`当前已是最新版本 v${info.currentVersion}`);
+            }
+            return;
+        }
+        // 自动检查时尊重用户上次选择的「稍后提醒」版本，手动检查始终提示。
+        if (!manual && localStorage.getItem(SKIP_UPDATE_KEY) === info.latestVersion) {
+            return;
+        }
+        showUpdateModal(info);
+        setStatus(`发现新版本 v${info.latestVersion}`);
+    } catch (err) {
+        if (manual) {
+            showToast(`检查更新失败：${String(err)}`);
+            setStatus("检查更新失败");
+        }
+    } finally {
+        checkingUpdate = false;
+    }
+}
+
+async function startUpdateInstall(): Promise<void> {
+    if (installingUpdate) {
+        return;
+    }
+    installingUpdate = true;
+    setUpdateButtonsEnabled(false);
+    updateProgressWrap.classList.remove("hidden");
+    updateProgressFill.style.width = "0%";
+    updateProgressText.textContent = "正在准备下载安装包 ...";
+    try {
+        await UpdateService.InstallLatest();
+    } catch (err) {
+        installingUpdate = false;
+        setUpdateButtonsEnabled(true);
+        updateProgressText.textContent = `启动更新失败：${String(err)}`;
+        showToast(`启动更新失败：${String(err)}`);
+    }
+}
+
+function handleUpdateProgress(progress: UpdateProgress): void {
+    switch (progress.stage) {
+        case UpdateStage.UpdateStageError: {
+            installingUpdate = false;
+            setUpdateButtonsEnabled(true);
+            const message = progress.message || "更新失败";
+            updateProgressText.textContent = message;
+            setStatus(`更新失败：${message}`);
+            showToast(message);
+            return;
+        }
+        case UpdateStage.UpdateStageDownloading: {
+            const percent = Math.max(0, Math.min(100, progress.percent));
+            updateProgressFill.style.width = `${percent}%`;
+            const written = formatMegabytes(progress.written);
+            const total = formatMegabytes(progress.total);
+            updateProgressText.textContent = total === ""
+                ? `正在下载安装包 ${percent}%`
+                : `正在下载安装包 ${percent}%（${written} / ${total}）`;
+            setStatus(`正在下载更新：${percent}%`);
+            return;
+        }
+        case UpdateStage.UpdateStageVerifying: {
+            updateProgressFill.style.width = "100%";
+            updateProgressText.textContent = "下载完成，正在校验安装包 SHA256 ...";
+            setStatus("正在校验更新安装包 ...");
+            return;
+        }
+        case UpdateStage.UpdateStageInstalling: {
+            updateProgressFill.style.width = "100%";
+            updateProgressText.textContent = "正在安装更新，应用将自动退出并重新启动 ...";
+            setStatus("正在安装更新 ...");
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+btnUpdateInstall.addEventListener("click", () => {
+    void startUpdateInstall();
+});
+btnUpdateLater.addEventListener("click", closeUpdateModal);
+btnUpdateClose.addEventListener("click", closeUpdateModal);
+updateModal.addEventListener("click", (event) => {
+    if (event.target === updateModal) {
+        closeUpdateModal();
+    }
 });
 
 // ---------- 顶部菜单栏 ----------
@@ -1616,6 +1807,8 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
         id: "help",
         label: "帮助",
         entries: () => [
+            { label: "检查更新", action: () => { void checkForUpdates(true); } },
+            { separator: true },
             {
                 label: "操作说明",
                 action: () => showToast("双击主机连接；右键主机打开菜单；拖动侧栏右缘调宽；顶部菜单可切换终端主题。"),
@@ -1666,8 +1859,16 @@ function initMenubar(): void {
     }
 }
 
+Events.On(EventNames.UpdateProgress, (event) => {
+    handleUpdateProgress(event.data as UpdateProgress);
+});
+
 initMenubar();
 applyTheme(localStorage.getItem(THEME_STORAGE_KEY) ?? DEFAULT_THEME_ID, false);
 initSidebarResize();
 void refreshHosts();
 setStatus("就绪");
+// 启动后延迟自动检查更新，避免与首屏初始化、SSH 连接抢占资源。
+setTimeout(() => {
+    void checkForUpdates(false);
+}, 3000);

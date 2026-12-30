@@ -11,11 +11,13 @@ import (
 const (
 	EventTerminalOutput = "terminal:output"
 	EventSessionState   = "session:state"
+	EventUpdateProgress = "update:progress"
 )
 
 func init() {
 	application.RegisterEvent[domain.TerminalOutput](EventTerminalOutput)
 	application.RegisterEvent[domain.SessionInfo](EventSessionState)
+	application.RegisterEvent[domain.UpdateProgress](EventUpdateProgress)
 }
 
 // WailsPublisher 实现 domain.Publisher，把领域事件投递到所有已打开窗口。
@@ -46,5 +48,12 @@ func (p *WailsPublisher) PublishState(info *domain.SessionInfo) {
 		// Wails v3 要求事件载荷的运行时类型与 RegisterEvent 注册类型完全一致；
 		// 注册的是 domain.SessionInfo 值类型，传指针会被事件总线拒绝并丢弃。
 		p.app.Event.Emit(EventSessionState, *info)
+	}
+}
+
+// PublishUpdateProgress 推送更新下载与安装进度。
+func (p *WailsPublisher) PublishUpdateProgress(progress domain.UpdateProgress) {
+	if p.app != nil {
+		p.app.Event.Emit(EventUpdateProgress, progress)
 	}
 }

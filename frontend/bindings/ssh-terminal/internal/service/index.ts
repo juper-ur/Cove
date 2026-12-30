@@ -4,11 +4,13 @@
 import * as ConnectionService from "./connectionservice.js";
 import * as FileService from "./fileservice.js";
 import * as ProfileService from "./profileservice.js";
+import * as UpdateService from "./updateservice.js";
 import * as WindowService from "./windowservice.js";
 export {
     ConnectionService,
     FileService,
     ProfileService,
+    UpdateService,
     WindowService
 };
 

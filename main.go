@@ -11,6 +11,7 @@ import (
 	"ssh-terminal/internal/session"
 	"ssh-terminal/internal/sshclient"
 	"ssh-terminal/internal/store"
+	"ssh-terminal/internal/update"
 )
 
 //go:embed all:frontend/dist
@@ -75,6 +76,17 @@ func main() {
 	profileService := service.NewProfileService(repo, creds)
 	connectionService := service.NewConnectionService(manager, repo, connector, creds)
 	windowService := service.NewWindowService(actions)
+	updater, err := update.NewUpdater(&update.Options{
+		CurrentVersion:  update.Version,
+		Source:          update.NewGitHubSource(update.DefaultRepository),
+		Notifier:        publisher,
+		LaunchInstaller: update.LaunchInstaller,
+		Quit:            actions.Quit,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	updateService := service.NewUpdateService(updater)
 	fileDialogs := adapter.NewWailsFileDialogs(nil)
 	fileService := service.NewFileService(fileDialogs)
 
@@ -89,6 +101,7 @@ func main() {
 			application.NewService(connectionService),
 			application.NewService(windowService),
 			application.NewService(fileService),
+			application.NewService(updateService),
 		},
 		OnShutdown: func() {
 			// 应用退出前关闭所有 SSH 会话，避免远端残留 PTY 进程。
