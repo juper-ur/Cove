@@ -15,6 +15,12 @@
             <span class="menubar-title">SSH Terminal</span>
         </div>
         <nav id="menu-roots" class="menu-roots" role="menubar"></nav>
+        <div class="menubar-spacer" aria-hidden="true"></div>
+        <div class="window-controls" aria-label="窗口控制">
+            <button id="btn-win-min" class="window-control" type="button" title="最小化" aria-label="最小化">─</button>
+            <button id="btn-win-max" class="window-control" type="button" title="最大化" aria-label="最大化">□</button>
+            <button id="btn-win-close" class="window-control close" type="button" title="关闭" aria-label="关闭">×</button>
+        </div>
     </header>
     <div class="app-body">
         <aside class="sidebar">
@@ -230,14 +236,24 @@
                 </div>
                 <label class="checkbox-row">
                     <input id="wt-overwrite" type="checkbox"/>
-                    <span>覆盖已存在的同来源或同地址主机配置</span>
+                    <span>覆盖已存在的同分组同地址主机配置</span>
                 </label>
+                <p class="hint-text">点击「开始导入」后会先完成全部会话的读取与凭据解密，再统一写入并一次性显示导入结果。</p>
             </div>
 
             <div id="wt-report-step" class="wt-step hidden">
                 <div class="wt-step-title"><span class="wt-step-no">4</span>导入报告</div>
+                <div id="wt-report-heading" class="wt-report-heading"></div>
                 <div id="wt-report-summary" class="wt-report-summary"></div>
                 <div id="wt-report-list" class="wt-session-list"></div>
+            </div>
+
+            <div id="wt-loading" class="wt-loading hidden" role="status" aria-live="polite">
+                <div class="wt-spinner" aria-hidden="true"></div>
+                <div class="wt-loading-body">
+                    <div id="wt-loading-title" class="wt-loading-title">正在解密并导入 ...</div>
+                    <div id="wt-loading-detail" class="hint-text">正在读取会话并解密凭据，全部完成后再显示导入结果，请稍候</div>
+                </div>
             </div>
         </div>
 

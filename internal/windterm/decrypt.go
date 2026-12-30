@@ -159,34 +159,44 @@ func parseAutoLoginJSON(data []byte) (username, password string, ok bool) {
 	}
 	// WindTerm 真实明文使用大写 Password、session.user 与 PasswordEnabled，
 	// 这里按键名大小写不敏感匹配，兼容社区样本与不同版本的键名差异。
-	enabled := true
+	fields := autoLoginFields{enabled: true}
 	for key, value := range raw {
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "password", "pass", "pwd", "secret":
-			if text, isString := value.(string); isString && text != "" && password == "" {
-				password = text
-			}
-		case "username", "user", "account", "login", "name", "session.user":
-			if text, isString := value.(string); isString && text != "" && username == "" {
-				username = text
-			}
-		case "passwordenabled":
-			if flag, valid := boolValue(value); valid {
-				enabled = flag
-			}
-		}
+		applyAutoLoginField(&fields, key, value)
 	}
-	if !enabled {
+	if !fields.enabled {
 		// PasswordEnabled=false 表示用户在 WindTerm 中未启用保存密码，不得回退为自动登录。
-		password = ""
+		fields.password = ""
 	}
-	if password == "" && username == "" {
+	if fields.password == "" && fields.username == "" {
 		return "", "", false
 	}
-	return username, password, true
+	return fields.username, fields.password, true
 }
 
-func boolValue(value any) (bool, bool) {
+type autoLoginFields struct {
+	username string
+	password string
+	enabled  bool
+}
+
+func applyAutoLoginField(fields *autoLoginFields, key string, value any) {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "password", "pass", "pwd", "secret":
+		if text, isString := value.(string); isString && text != "" && fields.password == "" {
+			fields.password = text
+		}
+	case "username", "user", "account", "login", "name", "session.user":
+		if text, isString := value.(string); isString && text != "" && fields.username == "" {
+			fields.username = text
+		}
+	case "passwordenabled":
+		if flag, valid := boolValue(value); valid {
+			fields.enabled = flag
+		}
+	}
+}
+
+func boolValue(value any) (flag, valid bool) {
 	switch typed := value.(type) {
 	case bool:
 		return typed, true

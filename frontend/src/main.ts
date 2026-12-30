@@ -1,4 +1,4 @@
-import { Events } from "@wailsio/runtime";
+import { Events, Window } from "@wailsio/runtime";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -296,8 +296,8 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let editingID = "";
 let skipSaveOnConnect = false;
 let profilesCache: HostProfile[] = [];
-// 记录用户折叠的文件夹路径，刷新或重连后保持折叠状态。
-const collapsedGroups = new Set<string>();
+// 记录用户手动展开的文件夹路径；文件夹默认收起，刷新或重连后保持展开状态。
+const expandedGroups = new Set<string>();
 
 function el<T extends HTMLElement>(id: string): T {
     const node = document.getElementById(id);
@@ -378,7 +378,7 @@ function formatConnection(info: SessionInfo): string {
 
 // ---------- 侧栏宽度拖拽 ----------
 
-const SIDEBAR_DEFAULT = 280;
+const SIDEBAR_DEFAULT = 240;
 const SIDEBAR_MIN = 168;
 const SIDEBAR_MAX_RATIO = 0.45;
 const SIDEBAR_STORAGE_KEY = "ssh-terminal.sidebar-width";
@@ -1201,7 +1201,8 @@ function renderTree(node: GroupNode, container: HTMLElement, depth: number, sear
     const folders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
     for (const folder of folders) {
         const wrapper = document.createElement("div");
-        const collapsed = collapsedGroups.has(folder.path) && !searching;
+        // 文件夹默认收起；搜索时强制展开以便查看匹配结果，但不改变用户的展开记录。
+        const collapsed = !searching && !expandedGroups.has(folder.path);
         wrapper.className = collapsed ? "folder collapsed" : "folder";
 
         const row = document.createElement("div");
@@ -1222,10 +1223,10 @@ function renderTree(node: GroupNode, container: HTMLElement, depth: number, sear
         count.textContent = String(countHosts(folder));
         row.append(chevron, icon, label, count);
         row.addEventListener("click", () => {
-            if (collapsedGroups.has(folder.path)) {
-                collapsedGroups.delete(folder.path);
+            if (expandedGroups.has(folder.path)) {
+                expandedGroups.delete(folder.path);
             } else {
-                collapsedGroups.add(folder.path);
+                expandedGroups.add(folder.path);
             }
             renderHosts(profilesCache);
         });
@@ -1787,15 +1788,24 @@ function resetWindTermModal(): void {
     el<HTMLDivElement>("wt-preview-step").classList.add("hidden");
     el<HTMLDivElement>("wt-options-step").classList.add("hidden");
     el<HTMLDivElement>("wt-report-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-loading").classList.add("hidden");
     el<HTMLDivElement>("wt-session-list").replaceChildren();
     el<HTMLDivElement>("wt-report-list").replaceChildren();
     el<HTMLDivElement>("wt-report-summary").replaceChildren();
+    el<HTMLDivElement>("wt-report-heading").textContent = "";
     el<HTMLDivElement>("wt-warnings").classList.add("hidden");
     el<HTMLButtonElement>("wt-rescan").disabled = true;
-    el<HTMLButtonElement>("wt-import").classList.remove("hidden");
-    el<HTMLButtonElement>("wt-import").disabled = true;
-    el<HTMLButtonElement>("wt-done").classList.add("hidden");
+    const importBtn = el<HTMLButtonElement>("wt-import");
+    importBtn.classList.remove("hidden");
+    importBtn.textContent = "开始导入";
+    importBtn.disabled = true;
+    const doneBtn = el<HTMLButtonElement>("wt-done");
+    doneBtn.classList.add("hidden");
+    doneBtn.disabled = false;
     el<HTMLButtonElement>("wt-cancel").classList.remove("hidden");
+    el<HTMLButtonElement>("wt-cancel").disabled = false;
+    el<HTMLButtonElement>("wt-choose").disabled = false;
+    el<HTMLButtonElement>("btn-close-windterm").disabled = false;
     el<HTMLSpanElement>("wt-status").textContent = "请选择 WindTerm 数据目录";
 }
 
@@ -1805,6 +1815,10 @@ function openWindTermModal(): void {
 }
 
 function closeWindTermModal(): void {
+    // 解密与导入尚未完成时忽略关闭请求，避免后台仍在写入却提前清空界面状态。
+    if (!el<HTMLDivElement>("wt-loading").classList.contains("hidden")) {
+        return;
+    }
     // 无论是否导入成功，关闭时都清空主密码输入框，避免凭据驻留 DOM。
     el<HTMLInputElement>("wt-master").value = "";
     el<HTMLDivElement>("windterm-modal").classList.add("hidden");
@@ -1882,14 +1896,20 @@ function appendWindTermSummaryChip(text: string, kind = ""): void {
 }
 
 function renderWindTermReport(report: WindTermImportReport): void {
+    el<HTMLDivElement>("wt-loading").classList.add("hidden");
     el<HTMLDivElement>("wt-preview-step").classList.add("hidden");
     el<HTMLDivElement>("wt-options-step").classList.add("hidden");
     el<HTMLDivElement>("wt-report-step").classList.remove("hidden");
     el<HTMLButtonElement>("wt-import").classList.add("hidden");
     el<HTMLButtonElement>("wt-cancel").classList.add("hidden");
-    el<HTMLButtonElement>("wt-done").classList.remove("hidden");
-    el<HTMLSpanElement>("wt-status").textContent = "";
+    const doneBtn = el<HTMLButtonElement>("wt-done");
+    doneBtn.classList.remove("hidden");
+    doneBtn.disabled = false;
+    el<HTMLButtonElement>("btn-close-windterm").disabled = false;
+    el<HTMLSpanElement>("wt-status").textContent = "全部会话已处理完成";
 
+    const items = report.items ?? [];
+    el<HTMLDivElement>("wt-report-heading").textContent = `导入完成：共处理 ${items.length} 条会话`;
     const summary = el<HTMLDivElement>("wt-report-summary");
     summary.replaceChildren();
     appendWindTermSummaryChip(`导入成功 ${report.imported}`);
@@ -1900,7 +1920,7 @@ function renderWindTermReport(report: WindTermImportReport): void {
 
     const list = el<HTMLDivElement>("wt-report-list");
     list.replaceChildren();
-    for (const item of report.items ?? []) {
+    for (const item of items) {
         const row = document.createElement("div");
         row.className = "wt-session-row";
         row.style.cursor = "default";
@@ -1933,6 +1953,16 @@ function renderWindTermReport(report: WindTermImportReport): void {
     }
 }
 
+// setWindTermBusy 在导入进行期间锁定目录选择与弹窗关闭操作，避免后端尚未完成时中途关闭。
+function setWindTermBusy(busy: boolean): void {
+    for (const id of ["wt-choose", "wt-rescan", "wt-cancel", "btn-close-windterm"]) {
+        el<HTMLButtonElement>(id).disabled = busy;
+    }
+    if (!busy) {
+        el<HTMLButtonElement>("wt-rescan").disabled = windTermResult === null;
+    }
+}
+
 async function runWindTermImport(): Promise<void> {
     const result = windTermResult;
     if (!result || windTermSelected.size === 0) {
@@ -1950,10 +1980,20 @@ async function runWindTermImport(): Promise<void> {
     };
     const importBtn = el<HTMLButtonElement>("wt-import");
     importBtn.disabled = true;
-    el<HTMLSpanElement>("wt-status").textContent = "正在导入 ...";
+    importBtn.textContent = "正在导入...";
+    setWindTermBusy(true);
+    // 先收起选择区并显示加载态，等后端完成全部会话的读取、解密与写入后一次性展示报告。
+    el<HTMLDivElement>("wt-preview-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-options-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-report-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-loading").classList.remove("hidden");
+    el<HTMLSpanElement>("wt-status").textContent = `正在处理 ${windTermSelected.size} 个会话，请稍候 ...`;
     try {
         const report = await WindTermService.Import(options);
         masterInput.value = "";
+        el<HTMLDivElement>("wt-loading").classList.add("hidden");
+        importBtn.textContent = "开始导入";
+        setWindTermBusy(false);
         renderWindTermReport(report);
         await refreshHosts();
         setStatus(
@@ -1961,8 +2001,13 @@ async function runWindTermImport(): Promise<void> {
             `跳过 ${report.skipped}，解密失败 ${report.decryptFailed}，解析失败 ${report.parseFailed}`,
         );
     } catch (err) {
-        el<HTMLSpanElement>("wt-status").textContent = "导入失败";
+        el<HTMLDivElement>("wt-loading").classList.add("hidden");
+        el<HTMLDivElement>("wt-preview-step").classList.remove("hidden");
+        el<HTMLDivElement>("wt-options-step").classList.remove("hidden");
+        importBtn.textContent = "开始导入";
+        setWindTermBusy(false);
         importBtn.disabled = windTermSelected.size === 0;
+        el<HTMLSpanElement>("wt-status").textContent = "导入失败";
         showToast(String(err));
     }
 }
@@ -1988,7 +2033,7 @@ function initWindTermWizard(): void {
     el<HTMLInputElement>("wt-read-passwords").addEventListener("change", applyWindTermPasswordInputs);
     el<HTMLInputElement>("wt-overwrite").addEventListener("change", () => {
         el<HTMLSpanElement>("wt-status").textContent = el<HTMLInputElement>("wt-overwrite").checked
-            ? "将覆盖已存在的同来源或同地址主机配置"
+            ? "将覆盖已存在的同分组同地址主机配置"
             : "";
     });
     el<HTMLButtonElement>("wt-import").addEventListener("click", () => { void runWindTermImport(); });
@@ -2000,6 +2045,42 @@ function initWindTermWizard(): void {
             closeWindTermModal();
         }
     });
+}
+
+// ---------- 自定义标题栏窗口控制 ----------
+
+async function syncWindowMaximiseState(): Promise<void> {
+    const btn = el<HTMLButtonElement>("btn-win-max");
+    try {
+        const maximised = await Window.IsMaximised();
+        btn.textContent = maximised ? "❐" : "□";
+        btn.title = maximised ? "还原" : "最大化";
+        btn.setAttribute("aria-label", btn.title);
+    } catch {
+        // 非 Wails 环境（如浏览器调试）忽略窗口状态查询失败。
+    }
+}
+
+function initWindowControls(): void {
+    el<HTMLButtonElement>("btn-win-min").addEventListener("click", () => {
+        void Window.Minimise().catch((err: unknown) => showToast(String(err)));
+    });
+    el<HTMLButtonElement>("btn-win-max").addEventListener("click", () => {
+        void Window.ToggleMaximise().then(syncWindowMaximiseState).catch((err: unknown) => showToast(String(err)));
+    });
+    el<HTMLButtonElement>("btn-win-close").addEventListener("click", () => {
+        void Window.Close().catch((err: unknown) => showToast(String(err)));
+    });
+    // 标题栏空白区域（含品牌区）双击切换最大化，按钮等交互控件上不触发。
+    el<HTMLElement>("menubar").addEventListener("dblclick", (event) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("button")) {
+            return;
+        }
+        void Window.ToggleMaximise().then(syncWindowMaximiseState).catch((err: unknown) => showToast(String(err)));
+    });
+    window.addEventListener("resize", () => { void syncWindowMaximiseState(); });
+    void syncWindowMaximiseState();
 }
 
 interface MenuDefinition {
@@ -2203,6 +2284,7 @@ Events.On(EventNames.UpdateProgress, (event) => {
 });
 
 initMenubar();
+initWindowControls();
 initWindTermWizard();
 applyTheme(localStorage.getItem(THEME_STORAGE_KEY) ?? DEFAULT_THEME_ID, false);
 initSidebarResize();

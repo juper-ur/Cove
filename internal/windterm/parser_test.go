@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"ssh-terminal/internal/domain"
 )
 
 func TestParseSessionsLenient(t *testing.T) {
@@ -59,7 +61,8 @@ func TestParseSessionsLenient(t *testing.T) {
 		t.Fatalf("identity file = %q", first.Session.IdentityFile)
 	}
 	second := result.Sessions[1]
-	if second.Session.Port != 22 || second.Session.HasAutoLogin || second.Session.Name != "db" {
+	if second.Session.Port != 22 || second.Session.HasAutoLogin || second.Session.Name != "db" ||
+		second.Session.Group != DefaultGroup {
 		t.Fatalf("unexpected second session: %+v", second.Session)
 	}
 	if len(result.Failures) != 2 {
@@ -176,7 +179,7 @@ func TestParseRealWindTermFlatFormat(t *testing.T) {
 			"session.protocol": "SSH",
 			"session.target": "bxynj-ops@172.16.8.72",
 			"session.uuid": "uuid-2",
-			"ssh.identityFilePath.windows": "E://keys//8.72.key"
+			"ssh.identityFilePath.windows": "E:/keys/8.72.key"
 		},
 		{
 			"process.arguments": "/s /k clink",
@@ -191,22 +194,28 @@ func TestParseRealWindTermFlatFormat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseSessions: %v", err)
 	}
-	if len(result.Failures) != 0 {
-		t.Fatalf("failures = %+v", result.Failures)
+	if len(result.Failures) != 0 || len(result.Sessions) != 2 {
+		t.Fatalf("sessions=%d failures=%+v, want 2 sessions and 0 failures (Shell must be skipped)",
+			len(result.Sessions), result.Failures)
 	}
-	if len(result.Sessions) != 2 {
-		t.Fatalf("sessions = %d, want 2 (Shell must be skipped)", len(result.Sessions))
-	}
-	first := result.Sessions[0].Session
+	assertFlatSessionOne(t, &result.Sessions[0].Session)
+	assertFlatSessionTwo(t, &result.Sessions[1].Session)
+}
+
+func assertFlatSessionOne(t *testing.T, first *domain.WindTermSession) {
+	t.Helper()
 	if first.ID != "uuid-1" || first.Name != "192.168.0.161 k3s内测" ||
 		first.Host != "192.168.0.161" || first.Port != 22 || first.Username != "root" ||
 		first.Group != "k3s" || !first.HasAutoLogin {
 		t.Fatalf("unexpected first flat session: %+v", first)
 	}
-	second := result.Sessions[1].Session
+}
+
+func assertFlatSessionTwo(t *testing.T, second *domain.WindTermSession) {
+	t.Helper()
 	if second.Host != "172.16.8.72" || second.Port != 30052 || second.Username != "bxynj-ops" ||
-		second.IdentityFile != "E://keys//8.72.key" || second.Name != "172.16.8.72" ||
-		second.HasAutoLogin {
+		second.IdentityFile != "E:/keys/8.72.key" || second.Name != "172.16.8.72" ||
+		second.Group != DefaultGroup || second.HasAutoLogin {
 		t.Fatalf("unexpected second flat session: %+v", second)
 	}
 }

@@ -39,6 +39,7 @@ func (a *appActions) OpenWindow() {
 		Title:            "SSH Terminal",
 		Width:            1100,
 		Height:           700,
+		Frameless:        true,
 		BackgroundColour: application.NewRGB(15, 17, 24),
 		URL:              "/",
 	})
@@ -122,6 +123,7 @@ func main() {
 		Height:           800,
 		MinWidth:         800,
 		MinHeight:        500,
+		Frameless:        true,
 		BackgroundColour: application.NewRGB(15, 17, 24),
 		URL:              "/",
 	})

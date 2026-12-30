@@ -228,6 +228,9 @@ func assertKeyAndFailedProfiles(t *testing.T, byOrigin map[string]domain.HostPro
 	if keyProfile.AuthMethod != domain.AuthPrivateKey || keyProfile.KeyPath == "" || keyProfile.Port != 2200 {
 		t.Fatalf("unexpected key profile: %+v", keyProfile)
 	}
+	if keyProfile.Group != DefaultGroup {
+		t.Fatalf("missing session.group should map to %q, got %q", DefaultGroup, keyProfile.Group)
+	}
 	if creds.Has(keyProfile.ID) {
 		t.Fatal("key profile without passphrase should not store credential")
 	}
@@ -350,4 +353,84 @@ func containsWarning(warnings []string, keyword string) bool {
 		}
 	}
 	return false
+}
+
+func writeGroupFixture(t *testing.T, root string) {
+	t.Helper()
+	sessions := map[string]any{
+		"g1": map[string]any{"name": "web-prod", "session.group": "生产/Web", "session": map[string]any{
+			"host": "10.2.0.1", "port": 22, "userName": "root"}},
+		"g2": map[string]any{"name": "web-prod", "session": map[string]any{
+			"host": "10.2.0.1", "port": 22, "userName": "root"}},
+		"g3": map[string]any{"name": "web-prod-dup", "session.group": "生产/Web", "session": map[string]any{
+			"host": "10.2.0.1", "port": 22, "userName": "root"}},
+	}
+	raw, err := json.Marshal(sessions)
+	if err != nil {
+		t.Fatalf("marshal group fixture: %v", err)
+	}
+	writeFile(t, filepath.Join(root, ".wind", "profiles", "default.v10", "terminal", "user.sessions"), string(raw))
+}
+
+func TestImportGroupMappingAndGroupScopedDedup(t *testing.T) {
+	root := t.TempDir()
+	writeGroupFixture(t, root)
+	repo := &fakeRepo{}
+	report, err := NewImporter(repo, newFakeCreds()).Import(domain.WindTermImportOptions{Folder: root})
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if report.NeedsReauth != 2 || report.Skipped != 1 || len(repo.items) != 2 {
+		t.Fatalf("unexpected report/profiles: %+v, profiles=%d", report, len(repo.items))
+	}
+	groups := map[string]string{}
+	for index := range repo.items {
+		item := &repo.items[index]
+		groups[item.ImportOrigin] = item.Group
+	}
+	if groups["g1"] != "生产/Web" || groups["g2"] != DefaultGroup {
+		t.Fatalf("unexpected group mapping: %v", groups)
+	}
+}
+
+func TestImportOverwriteWithinSameGroupOnly(t *testing.T) {
+	root := t.TempDir()
+	writeGroupFixture(t, root)
+	repo := &fakeRepo{items: []domain.HostProfile{{
+		ID: "existing", Name: "preexisting", Host: "10.2.0.1", Port: 22, Username: "root",
+		AuthMethod: domain.AuthPassword, Group: DefaultGroup,
+	}}}
+	// g2 缺失分组 → 归入「未分组」，与已有主机同组同地址：未开启覆盖时跳过。
+	report, err := NewImporter(repo, newFakeCreds()).Import(domain.WindTermImportOptions{
+		Folder: root, SessionIDs: []string{"g2"},
+	})
+	if err != nil {
+		t.Fatalf("Import g2: %v", err)
+	}
+	if report.Skipped != 1 || len(repo.items) != 1 {
+		t.Fatalf("expected same-group conflict skipped: %+v, profiles=%d", report, len(repo.items))
+	}
+	// g1 属于「生产/Web」：与「未分组」的已有主机不同组，允许并存。
+	reportG1, err := NewImporter(repo, newFakeCreds()).Import(domain.WindTermImportOptions{
+		Folder: root, SessionIDs: []string{"g1"},
+	})
+	if err != nil {
+		t.Fatalf("Import g1: %v", err)
+	}
+	if reportG1.Skipped != 0 || len(repo.items) != 2 {
+		t.Fatalf("different group should coexist: %+v, profiles=%d", reportG1, len(repo.items))
+	}
+	// 开启覆盖后，g2 更新已有记录并保留原 ID。
+	reportOverwrite, err := NewImporter(repo, newFakeCreds()).Import(domain.WindTermImportOptions{
+		Folder: root, SessionIDs: []string{"g2"}, Overwrite: true,
+	})
+	if err != nil {
+		t.Fatalf("Import overwrite: %v", err)
+	}
+	if reportOverwrite.Skipped != 0 || len(repo.items) != 2 {
+		t.Fatalf("overwrite should update in place: %+v, profiles=%d", reportOverwrite, len(repo.items))
+	}
+	if repo.items[0].ID != "existing" || repo.items[0].ImportOrigin != "g2" || repo.items[0].Group != DefaultGroup {
+		t.Fatalf("overwrite should keep existing ID and default group: %+v", repo.items[0])
+	}
 }

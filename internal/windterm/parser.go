@@ -315,7 +315,8 @@ func resolveGroup(root, sessionScope map[string]any) string {
 		}
 		return filepathToSlash(group)
 	}
-	return ""
+	// 缺失 session.group 的会话统一归入默认分组，与已导入主机保持同一套分组语义。
+	return DefaultGroup
 }
 
 func filepathToSlash(value string) string {

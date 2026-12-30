@@ -13,6 +13,9 @@ import (
 // ErrWindTermNotFound 表示在所选目录及其附近未找到 WindTerm 会话文件。
 var ErrWindTermNotFound = errors.New("未找到 WindTerm 会话文件")
 
+// DefaultGroup 是 WindTerm 会话缺失 session.group 时的默认分组名。
+const DefaultGroup = "未分组"
+
 const (
 	sessionsRelativeV10 = "profiles/default.v10/terminal/user.sessions"
 	sessionsDotWindV10  = ".wind/profiles/default.v10/terminal/user.sessions"

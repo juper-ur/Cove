@@ -209,7 +209,7 @@ func (i *Importer) importSession(ctx *importContext, item *ParsedSession) domain
 	if existing != nil && !ctx.opts.Overwrite {
 		return skippedItem(session, address, "已导入过该会话")
 	}
-	conflict := ctx.byAddress[addressKeyOf(session.Host, session.Port, session.Username)]
+	conflict := ctx.byAddress[addressKeyOf(session.Group, session.Host, session.Port, session.Username)]
 	if conflict != nil && !ctx.opts.Overwrite && (existing == nil || conflict.ID != existing.ID) {
 		return skippedItem(session, address, "已存在相同地址与用户的主机")
 	}
@@ -269,6 +269,7 @@ func (c *importContext) buildProfile(
 	if name == "" {
 		name = session.Host
 	}
+	group := normalizeGroup(session.Group)
 	if existing != nil {
 		profile := *existing
 		profile.Name = name
@@ -277,9 +278,7 @@ func (c *importContext) buildProfile(
 		profile.Username = username
 		profile.AuthMethod = authMethod
 		profile.KeyPath = keyPath
-		if session.Group != "" {
-			profile.Group = session.Group
-		}
+		profile.Group = group
 		return &profile
 	}
 	if conflict != nil {
@@ -290,7 +289,7 @@ func (c *importContext) buildProfile(
 		profile.Username = username
 		profile.AuthMethod = authMethod
 		profile.KeyPath = keyPath
-		profile.Group = firstNonEmpty(session.Group, conflict.Group)
+		profile.Group = group
 		profile.ImportOrigin = session.ID
 		return &profile
 	}
@@ -301,7 +300,7 @@ func (c *importContext) buildProfile(
 		Username:     username,
 		AuthMethod:   authMethod,
 		KeyPath:      keyPath,
-		Group:        session.Group,
+		Group:        group,
 		ImportOrigin: session.ID,
 	}
 }
@@ -386,12 +385,24 @@ func uniqueProfileName(used map[string]bool, base, keep string) string {
 	}
 }
 
-func addressKeyOf(host string, port int, username string) string {
-	return fmt.Sprintf("%s|%d|%s", strings.ToLower(strings.TrimSpace(host)), port, username)
+// normalizeGroup 规格化分组名：缺失或空白统一落入默认分组「未分组」。
+func normalizeGroup(group string) string {
+	trimmed := filepathToSlash(group)
+	if trimmed == "" {
+		return DefaultGroup
+	}
+	return trimmed
+}
+
+// addressKeyOf 构造同组内去重键：分组 + 主机 + 端口 + 用户名。
+// 分组不同的相同地址允许共存，因此分组必须参与键计算。
+func addressKeyOf(group, host string, port int, username string) string {
+	return fmt.Sprintf("%s|%s|%d|%s",
+		normalizeGroup(group), strings.ToLower(strings.TrimSpace(host)), port, username)
 }
 
 func addressKey(profile *domain.HostProfile) string {
-	return addressKeyOf(profile.Host, profile.Port, profile.Username)
+	return addressKeyOf(profile.Group, profile.Host, profile.Port, profile.Username)
 }
 
 func formatAddress(session *domain.WindTermSession) string {
