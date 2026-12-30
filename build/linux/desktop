@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=SSH Terminal
+Comment=Windows SSH Terminal Client
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/ssh-terminal %u
+Terminal=false
+Type=Application
+Icon=ssh-terminal
+Categories=Utility;
+StartupWMClass=ssh-terminal
+
+ 

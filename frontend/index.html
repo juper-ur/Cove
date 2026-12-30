@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <link rel="icon" type="image/png" href="/appicon.png"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <link rel="stylesheet" href="/style.css"/>
+    <title>SSH Terminal</title>
+</head>
+<body>
+<div id="app" class="app">
+    <header id="menubar" class="menubar" role="menubar" aria-label="主菜单">
+        <div class="menubar-brand">
+            <span class="menubar-mark" aria-hidden="true">&gt;_</span>
+            <span class="menubar-title">SSH Terminal</span>
+        </div>
+        <nav id="menu-roots" class="menu-roots" role="menubar"></nav>
+    </header>
+    <div class="app-body">
+        <aside class="sidebar">
+            <div class="search-box">
+                <input id="host-search" type="search" placeholder="搜索主机、地址或分组" autocomplete="off"/>
+            </div>
+            <div class="sidebar-label">已保存主机 <span class="label-hint">双击连接 · 右键菜单</span></div>
+            <div id="host-list" class="host-list"></div>
+        </aside>
+        <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度" tabindex="0" title="拖动调整侧栏宽度，双击恢复默认"></div>
+
+        <main class="workspace">
+            <div id="tab-bar" class="tab-bar">
+                <button id="btn-sidebar-toggle" class="tab-toggle" type="button" title="收起侧栏">☰</button>
+            </div>
+            <div id="terminal-host" class="terminal-host">
+                <div id="empty-state" class="empty-state">
+                    <div class="empty-icon" aria-hidden="true">&gt;_</div>
+                    <h2>连接到 Linux 服务器</h2>
+                    <p>点击「文件 → 新建连接」开始 SSH 会话，或在左侧双击已保存的主机。</p>
+                    <p class="hint">首次连接未知主机时会弹窗展示 SHA256 指纹，确认后自动写入 known_hosts。</p>
+                </div>
+            </div>
+            <div class="status-bar">
+                <span id="status-text">就绪</span>
+                <span id="status-conn" class="status-conn"></span>
+                <span id="status-size"></span>
+            </div>
+        </main>
+    </div>
+</div>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="SSH 连接配置">
+    <div class="modal-card">
+        <div class="modal-head">
+            <div>
+                <h3 id="modal-title">新建 SSH 连接</h3>
+                <p class="modal-sub">连接信息仅保存在本机配置目录</p>
+            </div>
+            <button id="btn-close-modal" class="btn btn-icon" type="button" aria-label="关闭">×</button>
+        </div>
+        <form id="connect-form" class="form">
+            <div class="form-section">
+                <div class="section-title">基本信息</div>
+                <div class="row grid-2">
+                    <div>
+                        <label for="f-name">名称</label>
+                        <input id="f-name" type="text" placeholder="例如 production-web"/>
+                    </div>
+                    <div>
+                        <label for="f-group">文件夹</label>
+                        <input id="f-group" type="text" list="group-options" placeholder="例如 生产/Web"/>
+                        <datalist id="group-options"></datalist>
+                    </div>
+                </div>
+            </div>
+            <div class="form-section">
+                <div class="section-title">连接信息</div>
+                <div class="row grid-host">
+                    <div>
+                        <label for="f-host">主机</label>
+                        <input id="f-host" type="text" placeholder="192.168.1.10" required/>
+                    </div>
+                    <div>
+                        <label for="f-port">端口</label>
+                        <input id="f-port" type="number" value="22" min="1" max="65535" required/>
+                    </div>
+                </div>
+                <div class="row">
+                    <label for="f-user">用户名</label>
+                    <input id="f-user" type="text" placeholder="root" required/>
+                </div>
+            </div>
+            <div class="form-section">
+                <div class="section-title">认证方式</div>
+                <div class="row">
+                    <select id="f-auth">
+                        <option value="password">口令</option>
+                        <option value="privatekey">私钥</option>
+                    </select>
+                </div>
+                <div id="row-password" class="row">
+                    <label for="f-password">口令</label>
+                    <input id="f-password" type="password" autocomplete="off"/>
+                </div>
+                <div id="row-key" class="row hidden">
+                    <label for="f-keypath">私钥文件路径</label>
+                    <input id="f-keypath" type="text" placeholder="C:\Users\zhang\.ssh\id_ed25519"/>
+                </div>
+                <div id="row-passphrase" class="row hidden">
+                    <label for="f-passphrase">私钥口令（可选）</label>
+                    <input id="f-passphrase" type="password" autocomplete="off"/>
+                </div>
+            </div>
+            <label class="checkbox-row">
+                <input id="f-save" type="checkbox"/>
+                <span>保存主机配置</span>
+            </label>
+            <label class="checkbox-row">
+                <input id="f-remember" type="checkbox"/>
+                <span>记住口令（Windows DPAPI 加密保存，仅当前 Windows 用户可解密）</span>
+            </label>
+            <p class="hint-text">勾选「保存主机配置」后点「连接」将保存并立即发起连接；「仅保存」只写入主机列表，不会连接。</p>
+            <div class="modal-actions">
+                <button id="btn-save-only" class="btn" type="button">仅保存（不连接）</button>
+                <button class="btn btn-primary" type="submit">连接</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div id="hostkey-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="确认主机密钥">
+    <div class="modal-card">
+        <div class="modal-head">
+            <div>
+                <h3>确认主机密钥</h3>
+                <p class="modal-sub">首次连接该主机，请核对指纹是否与服务器管理员提供的一致</p>
+            </div>
+        </div>
+        <div class="fingerprint-box">
+            <div id="hk-address" class="hk-address"></div>
+            <div id="hk-fingerprint" class="hk-fingerprint"></div>
+            <div id="hk-type" class="hk-desc"></div>
+        </div>
+        <div class="modal-actions">
+            <button id="hk-cancel" class="btn" type="button">取消</button>
+            <button id="hk-accept" class="btn btn-primary" type="button">信任并继续连接</button>
+        </div>
+    </div>
+</div>
+
+<div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="删除主机配置">
+    <div class="modal-card">
+        <div class="modal-head">
+            <div>
+                <h3>删除主机配置</h3>
+                <p class="modal-sub">此操作不可撤销</p>
+            </div>
+        </div>
+        <p id="confirm-text" class="hint-text"></p>
+        <div class="modal-actions">
+            <button id="confirm-cancel" class="btn" type="button">取消</button>
+            <button id="confirm-ok" class="btn btn-danger" type="button">确认删除</button>
+        </div>
+    </div>
+</div>
+
+<div id="context-menu" class="context-menu hidden" role="menu"></div>
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

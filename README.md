@@ -1,0 +1,63 @@
+# SSH Terminal（Wails v3 + Go 1.26）
+
+Windows 桌面 SSH 终端客户端，Go 后端使用 `golang.org/x/crypto/ssh`，前端使用 `@xterm/xterm` + Vite + TypeScript，通过 Wails v3 服务绑定与类型化事件通信。
+
+## 目录结构
+
+- `internal/domain`：领域模型与端口接口（`ProfileRepository`、`Connector`、`Publisher`）
+- `internal/store`：主机配置 JSON 持久化（原子写入）+ `known_hosts` 路径管理
+- `internal/sshclient`：SSH 连接、known_hosts 校验、PTY 与窗口尺寸同步、输出流泵
+- `internal/session`：多会话状态机与事件发布
+- `internal/adapter`：Wails 事件总线适配器
+- `internal/service`：面向前端的 `ProfileService`、`ConnectionService`、`WindowService`
+- `main.go`：应用装配、原生菜单、系统托盘与多窗口
+
+## 构建前准备（Windows）
+
+Go 1.26.12 与 `wails3` v3.0.0 已安装；构建依赖 Git Bash 的 POSIX 工具与 NSIS（仅打包安装包时需要）。在 PowerShell 中设置进程级 PATH：
+
+```powershell
+$env:Path = 'C:\Program Files\Git\usr\bin;' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';C:\Windows\System32\WindowsPowerShell\v1.0;C:\Users\zhang\.local\nsis-3.13\nsis-3.13\Bin';
+$env:GOROOT = [Environment]::GetEnvironmentVariable('GOROOT','User');
+Set-Location 'D:\CODE\my-terminal\ssh-terminal';
+```
+
+## 常用命令
+
+```powershell
+wails3 dev;
+go test ./...;
+golangci-lint run ./...;
+wails3 build;
+wails3 package;
+```
+
+产物位于 `bin/ssh-terminal.exe`（便携版）与 `bin/ssh-terminal-amd64-installer.exe`（NSIS 安装包，内含 WebView2 bootstrapper）。
+
+## 界面操作
+
+- 顶部菜单栏集中所有菜单：「文件」（新建连接 / 新窗口 / 隐藏到托盘 / 退出）、「会话」（断开当前会话 / 断开全部会话）、「视图」（收起或展开侧栏 / 恢复默认侧栏宽度）、「终端主题」（8 套配色预设）、「帮助」（操作说明 / 关于）。
+- 终端主题：午夜蓝（默认）、One Dark、Dracula、Nord、Gruvbox、Solarized Dark、Tokyo Night、Monokai；切换时同步作用于所有已打开终端与界面配色（菜单、侧栏、弹窗），选择结果保存在 localStorage，重启后保持。
+- 左侧「已保存主机」：支持按文件夹分类（在连接弹窗「文件夹」填 `生产/Web` 这样的路径即可创建多级目录，文件夹可点击折叠）、关键词搜索（名称/地址/用户名/分组）；主机项显示认证方式徽标，双击连接、右键弹出操作菜单（连接/编辑/删除）、单击不触发编辑，删除前弹确认框。
+- 左侧栏右缘可拖拽调整宽度（最小 168px、最大占窗口宽度 45%，宽度自动记忆；双击手柄或聚焦后按 Enter 恢复默认 280px，方向键可微调），拖窄后终端区域自动放大并同步 PTY 尺寸；标签栏左侧 `☰` 按钮可一键收起/展开侧栏，让终端占满工作区。
+- 顶部状态栏展示当前会话的连接信息（`user@host:port`）与终端行列数，标签页悬停显示同样信息。
+- 已勾选「记住口令」并连接成功过的主机，双击会自动读取加密凭据直连；首次连接或未记住口令时，双击弹出预填表单并聚焦口令框，输入后回车即可连接（可勾选「记住口令」）。
+- 「新建连接」弹窗中，勾选「保存主机配置」并点「连接」会在保存后立即连接；「仅保存（不连接）」只写入主机列表。
+
+## 主机密钥与凭据
+
+- 首次连接时应用会先获取服务端主机密钥指纹并弹窗确认，用户确认后才写入 `os.UserConfigDir()` 下的 `ssh-terminal\known_hosts`（Windows 通常为 `C:\Users\zhang\AppData\Roaming\ssh-terminal\known_hosts`）；若检测到既有密钥变更则直接拒绝连接，防止中间人攻击。
+- 主机配置（名称、地址、端口、用户名、认证方式、私钥路径）保存在同目录 `profiles.json`，不包含口令。
+- 勾选「记住口令」后，口令与私钥口令用 Windows DPAPI 加密后写入同目录 `credentials.json`；密文与当前 Windows 用户及本机绑定，并混入主机 ID 作为附加熵，复制到其他用户或机器无法解密。双击已保存主机时自动读取解密并直连；删除主机配置会同步清除对应密文。
+- 未勾选「记住口令」时口令仅存在于内存，不落盘。
+- 当前支持口令与本地私钥（含带口令私钥）认证、30 秒 SSH keepalive；SSH agent 转发、SFTP 与内置更新器留待后续迭代。
+
+## 文件传输（ZMODEM：rz / sz）
+
+- 终端输出改为 base64 原始字节通道，前端经 `zmodem.js` 的 `Sentry` 分流：普通文本交给 xterm.js（UTF-8 流式解码），ZMODEM 协议字节交给会话处理，回包通过 `ConnectionService.SendInputBytes` 按会话串行写入远端 PTY，保证二进制帧不被破坏且严格保序。
+- `zmodem.js` 的 Sentry 只识别 ZRQINIT（`sz` 下载），不识别 `rz` 发出的 ZRINIT；前端会自行扫描 `**\x18B1` 并调用 `Session.parse` 创建发送会话，同时仅当最近 1 分钟内提交过 `rz`/`sz` 命令时才接受 ZMODEM 握手，防止 `cat` 等输出伪造帧头。
+- 远端执行 `rz`（上传到服务器）：弹出系统文件选择对话框（支持多选），选好后分片发送，状态栏显示进度；完成后自动向远端发送一次回车恢复 shell 提示符，不弹完成提示。
+- 远端执行 `sz <文件>`（从服务器下载）：逐个文件弹出系统保存对话框，接收完成后写入所选路径。
+- 同名文件覆盖由远端 `rz` 决定：需覆盖请执行 `rz -y`（或 `rz -bye`），否则 `lrzsz` 会把新文件重命名为 `文件名.0` 而不覆盖；也可在服务器 `~/.bashrc` 中加 `alias rz='rz -y'` 一劳永逸。客户端始终按原始文件名发送，远端跳过时前端会提示「远端跳过了 <文件名>」。
+- 前提：远端 Linux 需安装 `lrzsz`（`yum install -y lrzsz;` 或 `apt install -y lrzsz;`）；`lrzsz` 不支持 tmux，请在普通 SSH 会话中执行；若远端使用 `rz -e` 等变体仍兼容。
+- 已知限制：下载文件先完整缓存在内存再写盘，超大文件建议改用 SFTP（后续迭代）。

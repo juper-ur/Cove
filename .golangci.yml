@@ -1,0 +1,76 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - cyclop
+    - errcheck
+    - funlen
+    - gocritic
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - revive
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+    - wrapcheck
+  settings:
+    cyclop:
+      max-complexity: 15
+    funlen:
+      lines: 90
+      statements: 50
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+    gosec:
+      includes:
+        - G101
+        - G102
+        - G104
+        - G106
+        - G107
+        - G204
+        - G301
+        - G302
+        - G304
+        - G306
+        - G401
+        - G402
+        - G403
+        - G404
+    revive:
+      rules:
+        - name: exported
+          disabled: false
+        - name: var-naming
+        - name: indent-error-flow
+        - name: errorf
+        - name: error-return
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: unreachable-code
+        - name: unused-parameter
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+      - ^build/
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

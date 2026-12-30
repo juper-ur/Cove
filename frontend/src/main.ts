@@ -1,0 +1,1673 @@
+import { Events } from "@wailsio/runtime";
+import { Terminal, type ITheme } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import "@xterm/xterm/css/xterm.css";
+import * as Zmodem from "zmodem.js";
+
+import * as ConnectionService from "../bindings/ssh-terminal/internal/service/connectionservice.js";
+import * as FileService from "../bindings/ssh-terminal/internal/service/fileservice.js";
+import * as ProfileService from "../bindings/ssh-terminal/internal/service/profileservice.js";
+import * as WindowService from "../bindings/ssh-terminal/internal/service/windowservice.js";
+import { AuthMethod, type HostKeyInfo, type HostProfile, type SessionInfo, type TerminalOutput } from "../bindings/ssh-terminal/internal/domain/models.js";
+import * as EventNames from "../bindings/events/index.js";
+
+interface SessionView {
+    info: SessionInfo;
+    term: Terminal;
+    fit: FitAddon;
+    pane: HTMLDivElement;
+    tab: HTMLButtonElement;
+    decoder: TextDecoder;
+    sentry?: Zmodem.Sentry;
+    // 远端 rz 发来的是 ZRINIT，zmodem.js 的 Sentry 只识别 ZRQINIT，需自行扫描。
+    scanTail: Uint8Array;
+    uploadSession?: Zmodem.Session;
+    // 记录用户最近提交的命令行，只有刚执行过 rz/sz 才允许启动 ZMODEM 传输。
+    commandLine: string;
+    lastCommand?: { text: string; at: number };
+    // 终端输入状态机：用于跳过方向键等转义序列，并识别 bracketed paste 起止标记。
+    inputState: "none" | "esc" | "csi" | "ss3" | "paste" | "pasteEsc" | "pasteCsi";
+    csiParams: string;
+}
+
+interface GroupNode {
+    name: string;
+    path: string;
+    folders: Map<string, GroupNode>;
+    hosts: HostProfile[];
+}
+
+interface ThemeChrome {
+    bg: string;
+    panel: string;
+    panel2: string;
+    sidebarTop: string;
+    sidebarBottom: string;
+    border: string;
+    borderStrong: string;
+    text: string;
+    muted: string;
+    accent: string;
+    accent2: string;
+    accentOn: string;
+    accentText: string;
+    accentSoft: string;
+    scrollbar: string;
+}
+
+interface ThemePreset {
+    id: string;
+    name: string;
+    chrome: ThemeChrome;
+    terminal: ITheme;
+}
+
+// 终端主题预设：terminal 控制 xterm.js 配色，chrome 控制菜单、侧栏与弹窗等界面配色。
+const THEMES: ThemePreset[] = [
+    {
+        id: "midnight",
+        name: "午夜蓝",
+        chrome: {
+            bg: "#0b0f17", panel: "#111622", panel2: "#151c2c",
+            sidebarTop: "#121826", sidebarBottom: "#0f141f",
+            border: "#232c3f", borderStrong: "#2f3a52",
+            text: "#e8edf7", muted: "#8a96ad",
+            accent: "#5b8cff", accent2: "#6ee7ff", accentOn: "#ffffff",
+            accentText: "#a9c2ff", accentSoft: "rgba(91, 140, 255, 0.14)", scrollbar: "#232c3f",
+        },
+        terminal: {
+            background: "#0b0f17", foreground: "#e8edf7", cursor: "#5b8cff", cursorAccent: "#0b0f17",
+            selectionBackground: "rgba(91, 140, 255, 0.32)",
+            black: "#1b2233", red: "#ff6b7a", green: "#3ddc97", yellow: "#f7c948",
+            blue: "#5b8cff", magenta: "#c792ea", cyan: "#6ee7ff", white: "#d7dfee",
+            brightBlack: "#5f6b82", brightRed: "#ff8a96", brightGreen: "#6ef0b8", brightYellow: "#ffe08a",
+            brightBlue: "#8fb0ff", brightMagenta: "#dcb2ff", brightCyan: "#9af1ff", brightWhite: "#f4f7ff",
+        },
+    },
+    {
+        id: "one-dark",
+        name: "One Dark",
+        chrome: {
+            bg: "#21252b", panel: "#282c34", panel2: "#2f343f",
+            sidebarTop: "#252a32", sidebarBottom: "#1f2329",
+            border: "#3a404c", borderStrong: "#4b5263",
+            text: "#d7dce5", muted: "#8b93a3",
+            accent: "#61afef", accent2: "#56b6c2", accentOn: "#0b1220",
+            accentText: "#9ecbff", accentSoft: "rgba(97, 175, 239, 0.16)", scrollbar: "#3a404c",
+        },
+        terminal: {
+            background: "#282c34", foreground: "#abb2bf", cursor: "#61afef", cursorAccent: "#282c34",
+            selectionBackground: "rgba(97, 175, 239, 0.3)",
+            black: "#1e222a", red: "#e06c75", green: "#98c379", yellow: "#e5c07b",
+            blue: "#61afef", magenta: "#c678dd", cyan: "#56b6c2", white: "#abb2bf",
+            brightBlack: "#5c6370", brightRed: "#e06c75", brightGreen: "#98c379", brightYellow: "#e5c07b",
+            brightBlue: "#61afef", brightMagenta: "#c678dd", brightCyan: "#56b6c2", brightWhite: "#ffffff",
+        },
+    },
+    {
+        id: "dracula",
+        name: "Dracula",
+        chrome: {
+            bg: "#1e1f29", panel: "#282a36", panel2: "#313342",
+            sidebarTop: "#242631", sidebarBottom: "#1c1d26",
+            border: "#3b3e52", borderStrong: "#4d516b",
+            text: "#f1f2f8", muted: "#9aa0c0",
+            accent: "#bd93f9", accent2: "#8be9fd", accentOn: "#1a1326",
+            accentText: "#d7c4ff", accentSoft: "rgba(189, 147, 249, 0.16)", scrollbar: "#3b3e52",
+        },
+        terminal: {
+            background: "#282a36", foreground: "#f8f8f2", cursor: "#bd93f9", cursorAccent: "#282a36",
+            selectionBackground: "rgba(189, 147, 249, 0.3)",
+            black: "#21222c", red: "#ff5555", green: "#50fa7b", yellow: "#f1fa8c",
+            blue: "#bd93f9", magenta: "#ff79c6", cyan: "#8be9fd", white: "#f8f8f2",
+            brightBlack: "#6272a4", brightRed: "#ff6e6e", brightGreen: "#69ff94", brightYellow: "#ffffa5",
+            brightBlue: "#d6acff", brightMagenta: "#ff92df", brightCyan: "#a4ffff", brightWhite: "#ffffff",
+        },
+    },
+    {
+        id: "nord",
+        name: "Nord",
+        chrome: {
+            bg: "#242933", panel: "#2e3440", panel2: "#353c4a",
+            sidebarTop: "#2b313c", sidebarBottom: "#232830",
+            border: "#3f4859", borderStrong: "#4c566a",
+            text: "#e5e9f0", muted: "#95a0b5",
+            accent: "#88c0d0", accent2: "#81a1c1", accentOn: "#10202a",
+            accentText: "#b8e0e8", accentSoft: "rgba(136, 192, 208, 0.16)", scrollbar: "#3f4859",
+        },
+        terminal: {
+            background: "#2e3440", foreground: "#d8dee9", cursor: "#88c0d0", cursorAccent: "#2e3440",
+            selectionBackground: "rgba(136, 192, 208, 0.3)",
+            black: "#3b4252", red: "#bf616a", green: "#a3be8c", yellow: "#ebcb8b",
+            blue: "#81a1c1", magenta: "#b48ead", cyan: "#88c0d0", white: "#e5e9f0",
+            brightBlack: "#4c566a", brightRed: "#bf616a", brightGreen: "#a3be8c", brightYellow: "#ebcb8b",
+            brightBlue: "#81a1c1", brightMagenta: "#b48ead", brightCyan: "#8fbcbb", brightWhite: "#eceff4",
+        },
+    },
+    {
+        id: "gruvbox",
+        name: "Gruvbox",
+        chrome: {
+            bg: "#1d2021", panel: "#282828", panel2: "#32302f",
+            sidebarTop: "#262626", sidebarBottom: "#1e1e1e",
+            border: "#3c3836", borderStrong: "#504945",
+            text: "#ebdbb2", muted: "#a89984",
+            accent: "#fabd2f", accent2: "#8ec07c", accentOn: "#1d1a14",
+            accentText: "#ffe08a", accentSoft: "rgba(250, 189, 47, 0.14)", scrollbar: "#3c3836",
+        },
+        terminal: {
+            background: "#282828", foreground: "#ebdbb2", cursor: "#fe8019", cursorAccent: "#282828",
+            selectionBackground: "rgba(254, 128, 25, 0.25)",
+            black: "#282828", red: "#cc241d", green: "#98971a", yellow: "#d79921",
+            blue: "#458588", magenta: "#b16286", cyan: "#689d6a", white: "#a89984",
+            brightBlack: "#928374", brightRed: "#fb4934", brightGreen: "#b8bb26", brightYellow: "#fabd2f",
+            brightBlue: "#83a598", brightMagenta: "#d3869b", brightCyan: "#8ec07c", brightWhite: "#ebdbb2",
+        },
+    },
+    {
+        id: "solarized-dark",
+        name: "Solarized Dark",
+        chrome: {
+            bg: "#001f27", panel: "#002b36", panel2: "#073642",
+            sidebarTop: "#002630", sidebarBottom: "#001b22",
+            border: "#0b3f4d", borderStrong: "#155263",
+            text: "#eee8d5", muted: "#8fa3a8",
+            accent: "#268bd2", accent2: "#2aa198", accentOn: "#ffffff",
+            accentText: "#9cc8e8", accentSoft: "rgba(38, 139, 210, 0.18)", scrollbar: "#0b3f4d",
+        },
+        terminal: {
+            background: "#002b36", foreground: "#839496", cursor: "#93a1a1", cursorAccent: "#002b36",
+            selectionBackground: "rgba(147, 161, 161, 0.28)",
+            black: "#073642", red: "#dc322f", green: "#859900", yellow: "#b58900",
+            blue: "#268bd2", magenta: "#d33682", cyan: "#2aa198", white: "#eee8d5",
+            brightBlack: "#586e75", brightRed: "#cb4b16", brightGreen: "#586e75", brightYellow: "#657b83",
+            brightBlue: "#839496", brightMagenta: "#6c71c4", brightCyan: "#93a1a1", brightWhite: "#fdf6e3",
+        },
+    },
+    {
+        id: "tokyo-night",
+        name: "Tokyo Night",
+        chrome: {
+            bg: "#16161e", panel: "#1a1b26", panel2: "#202233",
+            sidebarTop: "#1b1d2b", sidebarBottom: "#15161e",
+            border: "#2a2e42", borderStrong: "#3b4261",
+            text: "#c0caf5", muted: "#7f88ad",
+            accent: "#7aa2f7", accent2: "#7dcfff", accentOn: "#0f1424",
+            accentText: "#a9c4ff", accentSoft: "rgba(122, 162, 247, 0.16)", scrollbar: "#2a2e42",
+        },
+        terminal: {
+            background: "#1a1b26", foreground: "#c0caf5", cursor: "#7aa2f7", cursorAccent: "#1a1b26",
+            selectionBackground: "rgba(122, 162, 247, 0.3)",
+            black: "#15161e", red: "#f7768e", green: "#9ece6a", yellow: "#e0af68",
+            blue: "#7aa2f7", magenta: "#bb9af7", cyan: "#7dcfff", white: "#c0caf5",
+            brightBlack: "#414868", brightRed: "#f7768e", brightGreen: "#9ece6a", brightYellow: "#e0af68",
+            brightBlue: "#7aa2f7", brightMagenta: "#bb9af7", brightCyan: "#7dcfff", brightWhite: "#ffffff",
+        },
+    },
+    {
+        id: "monokai",
+        name: "Monokai",
+        chrome: {
+            bg: "#1e1f1c", panel: "#272822", panel2: "#31322c",
+            sidebarTop: "#24251f", sidebarBottom: "#1d1e1a",
+            border: "#3e3d32", borderStrong: "#57564a",
+            text: "#f8f8f2", muted: "#a6a28c",
+            accent: "#a6e22e", accent2: "#66d9ef", accentOn: "#1c1f12",
+            accentText: "#c9f58a", accentSoft: "rgba(166, 226, 46, 0.14)", scrollbar: "#3e3d32",
+        },
+        terminal: {
+            background: "#272822", foreground: "#f8f8f2", cursor: "#f8f8f0", cursorAccent: "#272822",
+            selectionBackground: "rgba(166, 226, 46, 0.25)",
+            black: "#272822", red: "#f92672", green: "#a6e22e", yellow: "#f4bf75",
+            blue: "#66d9ef", magenta: "#ae81ff", cyan: "#a1efe4", white: "#f8f8f2",
+            brightBlack: "#75715e", brightRed: "#f92672", brightGreen: "#a6e22e", brightYellow: "#f4bf75",
+            brightBlue: "#66d9ef", brightMagenta: "#ae81ff", brightCyan: "#a1efe4", brightWhite: "#f9f8f5",
+        },
+    },
+];
+
+const THEME_STORAGE_KEY = "ssh-terminal.theme";
+const DEFAULT_THEME_ID = "midnight";
+let activeThemeId = DEFAULT_THEME_ID;
+
+function resolveTheme(id: string): ThemePreset {
+    return THEMES.find((item) => item.id === id) ?? THEMES[0]!;
+}
+
+function currentTerminalTheme(): ITheme {
+    return resolveTheme(activeThemeId).terminal;
+}
+
+function applyTheme(id: string, persist: boolean): void {
+    const preset = resolveTheme(id);
+    activeThemeId = preset.id;
+    const c = preset.chrome;
+    const root = document.documentElement;
+    const cssVars: Record<string, string> = {
+        "--bg": c.bg,
+        "--panel": c.panel,
+        "--panel-2": c.panel2,
+        "--sidebar-top": c.sidebarTop,
+        "--sidebar-bottom": c.sidebarBottom,
+        "--border": c.border,
+        "--border-strong": c.borderStrong,
+        "--text": c.text,
+        "--muted": c.muted,
+        "--accent": c.accent,
+        "--accent-2": c.accent2,
+        "--accent-on": c.accentOn,
+        "--accent-text": c.accentText,
+        "--accent-soft": c.accentSoft,
+        "--scrollbar": c.scrollbar,
+    };
+    for (const [name, value] of Object.entries(cssVars)) {
+        root.style.setProperty(name, value);
+    }
+    // 已打开的终端同步切换配色；xterm.js 重新赋值 options.theme 会立即重绘。
+    for (const view of views.values()) {
+        view.term.options.theme = preset.terminal;
+    }
+    if (persist) {
+        localStorage.setItem(THEME_STORAGE_KEY, preset.id);
+        setStatus(`终端主题已切换：${preset.name}`);
+    }
+}
+
+const views = new Map<string, SessionView>();
+let activeID: string | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+// 编辑已有主机时保留其 ID，避免保存时新建重复记录；
+// 双击已保存主机仅补录凭据时跳过保存，直接按原 ID 连接。
+let editingID = "";
+let skipSaveOnConnect = false;
+let profilesCache: HostProfile[] = [];
+// 记录用户折叠的文件夹路径，刷新或重连后保持折叠状态。
+const collapsedGroups = new Set<string>();
+
+function el<T extends HTMLElement>(id: string): T {
+    const node = document.getElementById(id);
+    if (!node) {
+        throw new Error(`缺少 DOM 元素: ${id}`);
+    }
+    return node as T;
+}
+
+const appRoot = el<HTMLDivElement>("app");
+const menubar = el<HTMLElement>("menubar");
+const menuRoots = el<HTMLElement>("menu-roots");
+const sidebarResizer = el<HTMLDivElement>("sidebar-resizer");
+const sidebarToggle = el<HTMLButtonElement>("btn-sidebar-toggle");
+const tabBar = el<HTMLDivElement>("tab-bar");
+const terminalHost = el<HTMLDivElement>("terminal-host");
+const emptyState = el<HTMLDivElement>("empty-state");
+const hostList = el<HTMLDivElement>("host-list");
+const hostSearch = el<HTMLInputElement>("host-search");
+const statusText = el<HTMLSpanElement>("status-text");
+const statusConn = el<HTMLSpanElement>("status-conn");
+const statusSize = el<HTMLSpanElement>("status-size");
+const modal = el<HTMLDivElement>("modal");
+const modalTitle = el<HTMLHeadingElement>("modal-title");
+const hostKeyModal = el<HTMLDivElement>("hostkey-modal");
+const confirmModal = el<HTMLDivElement>("confirm-modal");
+const confirmText = el<HTMLParagraphElement>("confirm-text");
+const contextMenu = el<HTMLDivElement>("context-menu");
+const hkAddress = el<HTMLDivElement>("hk-address");
+const hkFingerprint = el<HTMLDivElement>("hk-fingerprint");
+const hkType = el<HTMLDivElement>("hk-type");
+const toast = el<HTMLDivElement>("toast");
+const form = el<HTMLFormElement>("connect-form");
+
+const fName = el<HTMLInputElement>("f-name");
+const fGroup = el<HTMLInputElement>("f-group");
+const groupOptions = el<HTMLDataListElement>("group-options");
+const fHost = el<HTMLInputElement>("f-host");
+const fPort = el<HTMLInputElement>("f-port");
+const fUser = el<HTMLInputElement>("f-user");
+const fAuth = el<HTMLSelectElement>("f-auth");
+const fPassword = el<HTMLInputElement>("f-password");
+const fKeyPath = el<HTMLInputElement>("f-keypath");
+const fPassphrase = el<HTMLInputElement>("f-passphrase");
+const fSave = el<HTMLInputElement>("f-save");
+const fRemember = el<HTMLInputElement>("f-remember");
+const rowPassword = el<HTMLDivElement>("row-password");
+const rowKey = el<HTMLDivElement>("row-key");
+const rowPassphrase = el<HTMLDivElement>("row-passphrase");
+
+function showToast(message: string): void {
+    toast.textContent = message;
+    toast.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.add("hidden"), 8000);
+}
+
+function setStatus(text: string): void {
+    statusText.textContent = text;
+}
+
+function formatConnection(info: SessionInfo): string {
+    if (!info.host) {
+        return "";
+    }
+    return `${info.username}@${info.host}:${info.port}`;
+}
+
+// ---------- 侧栏宽度拖拽 ----------
+
+const SIDEBAR_DEFAULT = 280;
+const SIDEBAR_MIN = 168;
+const SIDEBAR_MAX_RATIO = 0.45;
+const SIDEBAR_STORAGE_KEY = "ssh-terminal.sidebar-width";
+const SIDEBAR_COLLAPSED_KEY = "ssh-terminal.sidebar-collapsed";
+
+function setSidebarCollapsed(collapsed: boolean, persist: boolean): void {
+    appRoot.classList.toggle("sidebar-collapsed", collapsed);
+    sidebarToggle.title = collapsed ? "展开侧栏" : "收起侧栏";
+    sidebarToggle.textContent = collapsed ? "»" : "☰";
+    if (persist) {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+    }
+}
+
+function currentSidebarWidth(): number {
+    const value = parseFloat(getComputedStyle(appRoot).getPropertyValue("--sidebar-width"));
+    return Number.isFinite(value) && value > 0 ? value : SIDEBAR_DEFAULT;
+}
+
+function clampSidebarWidth(width: number): number {
+    // 最大占窗口宽度的 45%，保证终端区域始终保留大部分空间。
+    const max = Math.max(SIDEBAR_MIN, Math.round(window.innerWidth * SIDEBAR_MAX_RATIO));
+    return Math.min(Math.max(Math.round(width), SIDEBAR_MIN), max);
+}
+
+function applySidebarWidth(width: number, persist: boolean): void {
+    const clamped = clampSidebarWidth(width);
+    appRoot.style.setProperty("--sidebar-width", `${clamped}px`);
+    if (persist) {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, String(clamped));
+    }
+}
+
+function initSidebarResize(): void {
+    const stored = Number(localStorage.getItem(SIDEBAR_STORAGE_KEY));
+    applySidebarWidth(Number.isFinite(stored) && stored > 0 ? stored : SIDEBAR_DEFAULT, false);
+    setSidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1", false);
+    sidebarToggle.addEventListener("click", () => {
+        setSidebarCollapsed(!appRoot.classList.contains("sidebar-collapsed"), true);
+    });
+
+    sidebarResizer.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) {
+            return;
+        }
+        event.preventDefault();
+        sidebarResizer.setPointerCapture(event.pointerId);
+        sidebarResizer.classList.add("dragging");
+        document.body.classList.add("resizing");
+    });
+    sidebarResizer.addEventListener("pointermove", (event) => {
+        if (!sidebarResizer.hasPointerCapture(event.pointerId)) {
+            return;
+        }
+        applySidebarWidth(event.clientX - appRoot.getBoundingClientRect().left, false);
+    });
+    const finishDrag = (event: PointerEvent): void => {
+        if (!sidebarResizer.hasPointerCapture(event.pointerId)) {
+            return;
+        }
+        sidebarResizer.releasePointerCapture(event.pointerId);
+        sidebarResizer.classList.remove("dragging");
+        document.body.classList.remove("resizing");
+        applySidebarWidth(currentSidebarWidth(), true);
+    };
+    sidebarResizer.addEventListener("pointerup", finishDrag);
+    sidebarResizer.addEventListener("pointercancel", finishDrag);
+    // 双击恢复默认宽度；键盘方向键可微调，Shift 加速。
+    sidebarResizer.addEventListener("dblclick", () => applySidebarWidth(SIDEBAR_DEFAULT, true));
+    sidebarResizer.addEventListener("keydown", (event) => {
+        const step = event.shiftKey ? 40 : 12;
+        if (event.key === "ArrowLeft") {
+            applySidebarWidth(currentSidebarWidth() - step, true);
+            event.preventDefault();
+        } else if (event.key === "ArrowRight") {
+            applySidebarWidth(currentSidebarWidth() + step, true);
+            event.preventDefault();
+        } else if (event.key === "Enter") {
+            applySidebarWidth(SIDEBAR_DEFAULT, true);
+            event.preventDefault();
+        }
+    });
+    window.addEventListener("resize", () => applySidebarWidth(currentSidebarWidth(), false));
+}
+
+function syncAuthFields(): void {
+    const isKey = fAuth.value === AuthMethod.AuthPrivateKey;
+    rowPassword.classList.toggle("hidden", isKey);
+    rowKey.classList.toggle("hidden", !isKey);
+    rowPassphrase.classList.toggle("hidden", !isKey);
+}
+
+function clearForm(): void {
+    form.reset();
+    fPort.value = "22";
+    fAuth.value = AuthMethod.AuthPassword;
+    editingID = "";
+    skipSaveOnConnect = false;
+    syncAuthFields();
+}
+
+function openModal(): void {
+    clearForm();
+    modalTitle.textContent = "新建 SSH 连接";
+    modal.classList.remove("hidden");
+    fHost.focus();
+}
+
+function closeModal(): void {
+    modal.classList.add("hidden");
+}
+
+function activateSession(id: string): void {
+    activeID = id;
+    for (const [key, view] of views) {
+        const active = key === id;
+        view.pane.classList.toggle("active", active);
+        view.tab.classList.toggle("active", active);
+        if (active) {
+            view.fit.fit();
+            void ConnectionService.Resize(key, view.term.cols, view.term.rows);
+            statusConn.textContent = formatConnection(view.info);
+        }
+    }
+    emptyState.classList.add("hidden");
+}
+
+function removeSession(id: string): void {
+    const view = views.get(id);
+    if (!view) {
+        return;
+    }
+    view.term.dispose();
+    view.pane.remove();
+    view.tab.remove();
+    views.delete(id);
+    binarySendQueues.delete(id);
+    if (activeID === id) {
+        activeID = null;
+        const next = views.keys().next();
+        if (!next.done) {
+            activateSession(next.value);
+        } else {
+            emptyState.classList.remove("hidden");
+            statusSize.textContent = "";
+            statusConn.textContent = "";
+        }
+    }
+}
+
+// ---------- ZMODEM（rz/sz）支持 ----------
+
+function base64ToBytes(value: string): Uint8Array {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+}
+
+// 按会话串行发送二进制回包，保证 ZMODEM 协议帧严格保序到达远端 PTY。
+const binarySendQueues = new Map<string, Promise<void>>();
+
+function queueBinaryInput(sessionID: string, octets: Uint8Array | number[]): void {
+    const bytes = octets instanceof Uint8Array ? octets : new Uint8Array(octets);
+    const payload = bytesToBase64(bytes);
+    const previous = binarySendQueues.get(sessionID) ?? Promise.resolve();
+    const next = previous
+        .then(() => ConnectionService.SendInputBytes(sessionID, payload))
+        .catch((err: unknown) => {
+            showToast(`发送 ZMODEM 数据失败：${String(err)}`);
+        });
+    binarySendQueues.set(sessionID, next);
+}
+
+// 远端 rz 发的是 ZRINIT（** ZDLE B '1'），而 zmodem.js 的 Sentry 只扫描
+// ZRQINIT（** ZDLE B '0'），因此这里自行扫描 ZRINIT 并创建发送会话。
+const ZRINIT_PREFIX = [0x2a, 0x2a, 0x18, 0x42, 0x31];
+const SZ_COMMAND_PATTERN = /(^|[\s;&|])(\S*\/)?(sz|lsz)(\s|$)/i;
+const RZ_COMMAND_PATTERN = /(^|[\s;&|])(\S*\/)?(rz|lrz)(\s|$)/i;
+
+function allowZmodemCommand(view: SessionView, pattern: RegExp): boolean {
+    const last = view.lastCommand;
+    return last !== undefined && Date.now() - last.at < 60_000 && pattern.test(last.text);
+}
+
+// 把普通可打印字符记入当前命令行，遇到回车即提交为最近命令。
+function trackCommandChar(view: SessionView, ch: string): void {
+    if (ch === "\r" || ch === "\n") {
+        const text = view.commandLine.trim();
+        if (text !== "") {
+            view.lastCommand = { text, at: Date.now() };
+        }
+        view.commandLine = "";
+    } else if (ch === "\x7f" || ch === "\b") {
+        view.commandLine = view.commandLine.slice(0, -1);
+    } else if (ch >= " " && ch <= "~") {
+        view.commandLine += ch;
+    }
+}
+
+function trackCommandInput(view: SessionView, data: string): void {
+    for (const ch of data) {
+        switch (view.inputState) {
+            case "esc":
+                // ESC 后若是 CSI（[）或 SS3（O）进入转义序列解析，否则当作 Alt 组合键丢弃。
+                if (ch === "[") {
+                    view.inputState = "csi";
+                    view.csiParams = "";
+                } else if (ch === "O") {
+                    view.inputState = "ss3";
+                } else {
+                    view.inputState = "none";
+                }
+                continue;
+            case "csi":
+                // CSI 参数/中间字节范围 0x20-0x3f，终止字节 0x40-0x7e；
+                // 遇到方向键等完整序列时整段跳过，不再污染命令行记录。
+                if (ch >= "@" && ch <= "~") {
+                    view.inputState = view.csiParams === "200" && ch === "~" ? "paste" : "none";
+                } else if (ch >= " " && ch <= "?") {
+                    view.csiParams += ch;
+                } else {
+                    view.inputState = "none";
+                }
+                continue;
+            case "ss3":
+                view.inputState = "none";
+                continue;
+            case "paste":
+                // bracketed paste 内的文本等价于键盘输入，需要照常记录命令。
+                if (ch === "\x1b") {
+                    view.inputState = "pasteEsc";
+                    continue;
+                }
+                trackCommandChar(view, ch);
+                continue;
+            case "pasteEsc":
+                if (ch === "[") {
+                    view.inputState = "pasteCsi";
+                    view.csiParams = "";
+                } else {
+                    view.inputState = "none";
+                    trackCommandChar(view, "\x1b");
+                    trackCommandChar(view, ch);
+                }
+                continue;
+            case "pasteCsi":
+                if (ch >= "@" && ch <= "~") {
+                    view.inputState = view.csiParams === "201" && ch === "~" ? "none" : "paste";
+                } else if (ch >= " " && ch <= "?") {
+                    view.csiParams += ch;
+                } else {
+                    view.inputState = "paste";
+                }
+                continue;
+            default:
+                if (ch === "\x1b") {
+                    view.inputState = "esc";
+                } else {
+                    trackCommandChar(view, ch);
+                }
+        }
+    }
+}
+
+function indexOfBytes(haystack: Uint8Array, needle: number[]): number {
+    outer: for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+        for (let j = 0; j < needle.length; j += 1) {
+            if (haystack[i + j] !== needle[j]) {
+                continue outer;
+            }
+        }
+        return i;
+    }
+    return -1;
+}
+
+// 返回末尾与帧头前缀部分匹配的长度，用于跨输出事件识别被拆开的 ZRINIT。
+function partialPrefixSuffix(haystack: Uint8Array, prefix: number[]): number {
+    const max = Math.min(haystack.length, prefix.length - 1);
+    for (let len = max; len > 0; len -= 1) {
+        let matched = true;
+        for (let j = 0; j < len; j += 1) {
+            if (haystack[haystack.length - len + j] !== prefix[j]) {
+                matched = false;
+                break;
+            }
+        }
+        if (matched) {
+            return len;
+        }
+    }
+    return 0;
+}
+
+function handleZmodemDetect(view: SessionView, detection: Zmodem.Detection): void {
+    // 只有用户刚提交过 sz/rz 命令才接受 ZMODEM，防止 cat 等输出伪造帧头注入字节。
+    const pattern = detection.get_session_role() === "send" ? RZ_COMMAND_PATTERN : SZ_COMMAND_PATTERN;
+    if (!allowZmodemCommand(view, pattern)) {
+        const hint = `检测到 ZMODEM 握手，但最近未执行 rz/sz 命令（最近命令：${view.lastCommand?.text ?? "无"}），已忽略`;
+        setStatus(hint);
+        showToast(hint);
+        detection.deny();
+        return;
+    }
+    const session = detection.confirm();
+    if (session.type === "send") {
+        startUploadSession(view, session);
+        return;
+    }
+    setStatus("远端准备发送文件（sz），正在协商接收 ...");
+    receiveZmodemFiles(session);
+}
+
+function startUploadSession(view: SessionView, session: Zmodem.Session): void {
+    view.uploadSession = session;
+    session.set_sender((octets) => queueBinaryInput(view.info.id, octets));
+    session.on("session_end", () => {
+        if (view.uploadSession === session) {
+            view.uploadSession = undefined;
+        }
+    });
+    setStatus("远端请求上传（rz），正在打开文件选择框 ...");
+    void pickFilesToSend(view, session);
+}
+
+// 终端输出统一入口：优先交给上传会话，其次扫描 ZRINIT，最后交给 Sentry 处理普通输出与 sz。
+function handleTerminalBytes(view: SessionView, bytes: Uint8Array): void {
+    if (view.uploadSession) {
+        view.uploadSession.consume(Array.from(bytes));
+        return;
+    }
+    const merged = new Uint8Array(view.scanTail.length + bytes.length);
+    merged.set(view.scanTail, 0);
+    merged.set(bytes, view.scanTail.length);
+    view.scanTail = new Uint8Array(0);
+
+    const hit = indexOfBytes(merged, ZRINIT_PREFIX);
+    if (hit === -1) {
+        const keep = partialPrefixSuffix(merged, ZRINIT_PREFIX);
+        if (keep === 0) {
+            view.sentry?.consume(merged);
+            return;
+        }
+        view.sentry?.consume(merged.subarray(0, merged.length - keep));
+        view.scanTail = merged.slice(merged.length - keep);
+        return;
+    }
+    if (hit > 0) {
+        view.sentry?.consume(merged.subarray(0, hit));
+    }
+    if (!allowZmodemCommand(view, RZ_COMMAND_PATTERN)) {
+        const hint = `检测到 ZMODEM 握手，但最近未执行 rz 命令（最近命令：${view.lastCommand?.text ?? "无"}），已忽略`;
+        setStatus(hint);
+        showToast(hint);
+        view.sentry?.consume(merged.subarray(hit));
+        return;
+    }
+    const candidate = Array.from(merged.subarray(hit));
+    let session: Zmodem.Session | undefined;
+    try {
+        session = Zmodem.Session.parse(candidate);
+    } catch {
+        session = undefined;
+    }
+    if (!session || session.type !== "send") {
+        setStatus("解析 ZRINIT 握手失败，已忽略");
+        showToast("解析 ZRINIT 握手失败，已忽略");
+        view.sentry?.consume(merged.subarray(hit));
+        return;
+    }
+    startUploadSession(view, session);
+    if (candidate.length > 0) {
+        session.consume(candidate);
+    }
+}
+
+interface ZmodemUploadFile {
+    name: string;
+    size: number;
+    mtime: number;
+    data: Uint8Array;
+}
+
+async function pickFilesToSend(view: SessionView, session: Zmodem.Session): Promise<void> {
+    let selected: { name: string; size: number; lastModified: number; dataBase64: string }[] = [];
+    try {
+        // 使用 Wails 原生文件选择对话框，避免 WebView2 拦截脚本触发的 input.click()。
+        selected = (await FileService.OpenFiles()) ?? [];
+    } catch (err) {
+        showToast(`打开文件选择框失败：${String(err)}`);
+        setStatus(`打开文件选择框失败：${String(err)}`);
+        selected = [];
+    }
+    if (selected.length === 0) {
+        try {
+            session.abort();
+        } catch {
+            // 对端可能已超时退出，忽略重复中止。
+        }
+        view.uploadSession = undefined;
+        setStatus("已取消上传");
+        return;
+    }
+    const files: ZmodemUploadFile[] = selected.map((item) => ({
+        name: item.name,
+        size: item.size,
+        mtime: item.lastModified,
+        data: base64ToBytes(item.dataBase64),
+    }));
+    await sendFilesWithZmodem(view, session, files);
+}
+
+async function sendFilesWithZmodem(view: SessionView, session: Zmodem.Session, files: ZmodemUploadFile[]): Promise<void> {
+    let filesRemaining = files.length;
+    let bytesRemaining = files.reduce((sum, file) => sum + file.data.length, 0);
+    try {
+        for (const file of files) {
+            setStatus(`ZMODEM 正在发送 ${file.name} ...`);
+            const transfer = await session.send_offer({
+                name: file.name,
+                size: file.data.length,
+                mtime: new Date(file.mtime),
+                files_remaining: filesRemaining,
+                bytes_remaining: bytesRemaining,
+            });
+            filesRemaining -= 1;
+            bytesRemaining -= file.data.length;
+            if (!transfer) {
+                showToast(`远端跳过了 ${file.name}（如需覆盖同名文件请在服务器执行 rz -y）`);
+                continue;
+            }
+            // 按 8 KiB 分片发送，与 lrzsz 接受的子包上限保持一致。
+            const chunkSize = 8192;
+            let offset = 0;
+            while (offset < file.data.length) {
+                const next = Math.min(offset + chunkSize, file.data.length);
+                const chunk = file.data.subarray(offset, next);
+                offset = next;
+                if (offset >= file.data.length) {
+                    await transfer.end(chunk);
+                } else {
+                    transfer.send(chunk);
+                }
+                setStatus(`ZMODEM 正在发送 ${file.name} ${Math.min(100, Math.round((offset / file.data.length) * 100))}%`);
+            }
+            if (file.data.length === 0) {
+                await transfer.end(new Uint8Array(0));
+            }
+        }
+        await session.close();
+        // 上传完成后远端 rz 退出，自动发送一次回车换行恢复 shell 提示符，不额外弹提示。
+        await ConnectionService.SendInput(view.info.id, "\r");
+        setStatus(`会话 ${view.info.name} 已连接`);
+    } catch (err) {
+        view.uploadSession = undefined;
+        try {
+            session.abort();
+        } catch {
+            // 会话可能已经结束，忽略重复中止。
+        }
+        setStatus("ZMODEM 上传失败");
+        showToast(`ZMODEM 上传失败：${String(err)}`);
+    }
+}
+
+function receiveZmodemFiles(session: Zmodem.Session): void {
+    session.on("offer", (offer) => {
+        const details = offer.get_details();
+        const name = details.name || "download.bin";
+        const size = Number(details.size) || 0;
+        void handleZmodemOffer(offer, name, size);
+    });
+    session.on("session_end", () => {
+        setStatus("ZMODEM 会话结束");
+    });
+    session.start();
+}
+
+async function handleZmodemOffer(offer: Zmodem.Offer, name: string, size: number): Promise<void> {
+    let savePath = "";
+    try {
+        savePath = await FileService.ChooseSavePath(name);
+    } catch (err) {
+        showToast(`选择保存路径失败：${String(err)}`);
+        offer.skip();
+        return;
+    }
+    if (!savePath) {
+        offer.skip();
+        setStatus(`已跳过 ${name}`);
+        return;
+    }
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    offer.on("input", (octets) => {
+        const chunk = new Uint8Array(octets);
+        chunks.push(chunk);
+        received += chunk.length;
+        const percent = size > 0 ? Math.min(100, Math.round((received / size) * 100)) : 0;
+        setStatus(size > 0 ? `ZMODEM 正在接收 ${name} ${percent}%` : `ZMODEM 正在接收 ${name} ...`);
+    });
+    try {
+        await offer.accept();
+        const merged = new Uint8Array(received);
+        let offset = 0;
+        for (const chunk of chunks) {
+            merged.set(chunk, offset);
+            offset += chunk.length;
+        }
+        await FileService.WriteFileBase64(savePath, bytesToBase64(merged));
+        showToast(`已保存 ${name} 到 ${savePath}`);
+        setStatus(`已接收 ${name}`);
+    } catch (err) {
+        setStatus("ZMODEM 接收失败");
+        showToast(`ZMODEM 接收失败：${String(err)}`);
+    }
+}
+
+function createSessionView(info: SessionInfo): SessionView {
+    const term = new Terminal({
+        cursorBlink: true,
+        fontFamily: "Cascadia Mono, Consolas, 'Courier New', monospace",
+        fontSize: 14,
+        lineHeight: 1.2,
+        theme: currentTerminalTheme(),
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon());
+
+    const pane = document.createElement("div");
+    pane.className = "terminal-pane";
+    terminalHost.appendChild(pane);
+    term.open(pane);
+    fit.fit();
+
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "tab";
+    tab.title = formatConnection(info);
+    const name = document.createElement("span");
+    name.className = "tab-name";
+    name.textContent = info.name;
+    const close = document.createElement("span");
+    close.className = "tab-close";
+    close.textContent = "×";
+    close.title = "断开会话";
+    tab.append(name, close);
+    tab.addEventListener("click", () => activateSession(info.id));
+    close.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void ConnectionService.Disconnect(info.id).catch((err: unknown) => showToast(String(err)));
+    });
+    tabBar.appendChild(tab);
+
+    const view: SessionView = {
+        info,
+        term,
+        fit,
+        pane,
+        tab,
+        decoder: new TextDecoder("utf-8"),
+        scanTail: new Uint8Array(0),
+        commandLine: "",
+        inputState: "none",
+        csiParams: "",
+    };
+    // 输入经 Wails 绑定转发到 Go 侧 PTY；输出由 terminal:output 事件驱动。
+    term.onData((data) => {
+        trackCommandInput(view, data);
+        void ConnectionService.SendInput(info.id, data).catch((err: unknown) => showToast(String(err)));
+    });
+    // 所有终端输出先经过 Sentry：普通文本交给 xterm，ZMODEM 启动序列触发文件传输。
+    view.sentry = new Zmodem.Sentry({
+        to_terminal: (octets) => {
+            view.term.write(view.decoder.decode(new Uint8Array(octets), { stream: true }));
+        },
+        sender: (octets) => {
+            queueBinaryInput(info.id, octets);
+        },
+        on_detect: (detection) => {
+            handleZmodemDetect(view, detection);
+        },
+        on_retract: () => undefined,
+    });
+    views.set(info.id, view);
+    activateSession(info.id);
+
+    // 窗口尺寸变化时节流同步远端 PTY，避免 resize 风暴。
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+            fit.fit();
+            void ConnectionService.Resize(info.id, term.cols, term.rows).catch(() => undefined);
+            statusSize.textContent = `${term.cols} × ${term.rows}`;
+        }, 120);
+    });
+    observer.observe(terminalHost);
+
+    term.focus();
+    return view;
+}
+
+function openHostModal(profile: HostProfile, focusCredential = false, skipSave = false): void {
+    clearForm();
+    editingID = profile.id;
+    skipSaveOnConnect = skipSave;
+    modalTitle.textContent = skipSave ? "输入连接口令" : "编辑 SSH 连接";
+    fName.value = profile.name;
+    fGroup.value = profile.group ?? "";
+    fHost.value = profile.host;
+    fPort.value = String(profile.port);
+    fUser.value = profile.username;
+    fAuth.value = profile.authMethod;
+    fKeyPath.value = profile.keyPath ?? "";
+    fSave.checked = !skipSave;
+    fRemember.checked = true;
+    syncAuthFields();
+    modal.classList.remove("hidden");
+    if (focusCredential) {
+        (profile.authMethod === AuthMethod.AuthPrivateKey ? fPassphrase : fPassword).focus();
+    } else {
+        fHost.focus();
+    }
+}
+
+function confirmDeleteHost(profile: HostProfile): Promise<boolean> {
+    const label = profile.name || profile.host;
+    confirmText.textContent = `确定删除主机「${label}」（${profile.username}@${profile.host}:${profile.port}）吗？此操作只删除本地配置与加密口令，不影响服务器。`;
+    confirmModal.classList.remove("hidden");
+    return new Promise<boolean>((resolve) => {
+        const cleanup = (accepted: boolean): void => {
+            confirmModal.classList.add("hidden");
+            el<HTMLButtonElement>("confirm-ok").removeEventListener("click", onAccept);
+            el<HTMLButtonElement>("confirm-cancel").removeEventListener("click", onCancel);
+            resolve(accepted);
+        };
+        const onAccept = (): void => cleanup(true);
+        const onCancel = (): void => cleanup(false);
+        el<HTMLButtonElement>("confirm-ok").addEventListener("click", onAccept);
+        el<HTMLButtonElement>("confirm-cancel").addEventListener("click", onCancel);
+    });
+}
+
+async function deleteHost(profile: HostProfile): Promise<void> {
+    const accepted = await confirmDeleteHost(profile);
+    if (!accepted) {
+        return;
+    }
+    try {
+        await ProfileService.Delete(profile.id);
+        await refreshHosts();
+        setStatus(`已删除主机 ${profile.name || profile.host}`);
+    } catch (err) {
+        showToast(String(err));
+    }
+}
+
+function hideContextMenu(): void {
+    contextMenu.classList.add("hidden");
+    contextMenu.replaceChildren();
+}
+
+function addContextMenuItem(label: string, danger: boolean, action: () => void): void {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = danger ? "context-menu-item danger" : "context-menu-item";
+    button.textContent = label;
+    button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        hideContextMenu();
+        action();
+    });
+    contextMenu.appendChild(button);
+}
+
+function showHostContextMenu(profile: HostProfile, x: number, y: number): void {
+    hideContextMenu();
+    addContextMenuItem("连接", false, () => void connectSavedProfile(profile));
+    addContextMenuItem("编辑", false, () => openHostModal(profile));
+    const separator = document.createElement("div");
+    separator.className = "context-menu-sep";
+    contextMenu.appendChild(separator);
+    addContextMenuItem("删除", true, () => void deleteHost(profile));
+    contextMenu.classList.remove("hidden");
+    // 靠近窗口边缘时向内收，避免菜单被裁切。
+    const rect = contextMenu.getBoundingClientRect();
+    const left = Math.min(x, Math.max(8, window.innerWidth - rect.width - 8));
+    const top = Math.min(y, Math.max(8, window.innerHeight - rect.height - 8));
+    contextMenu.style.left = `${left}px`;
+    contextMenu.style.top = `${top}px`;
+}
+
+async function connectSavedProfile(profile: HostProfile): Promise<void> {
+    let hasStored = false;
+    try {
+        hasStored = await ConnectionService.HasCredentials(profile.id);
+    } catch {
+        hasStored = false;
+    }
+    if (!hasStored) {
+        // 尚未记住口令：双击弹出预填表单聚焦口令框，一次输入后可勾选记住。
+        openHostModal(profile, true, true);
+        return;
+    }
+    try {
+        // Go 侧在参数为空时自动从 DPAPI 加密存储读取口令。
+        await performConnect(profile, profile.id, "", "");
+    } catch (err) {
+        showToast(String(err));
+        openHostModal(profile, true, true);
+    }
+}
+
+// ---------- 侧栏文件夹树与搜索 ----------
+
+function groupTree(profiles: HostProfile[]): GroupNode {
+    const root: GroupNode = { name: "", path: "", folders: new Map(), hosts: [] };
+    for (const profile of profiles) {
+        const segments = (profile.group ?? "")
+            .split("/")
+            .map((segment) => segment.trim())
+            .filter((segment) => segment.length > 0);
+        let node = root;
+        for (const segment of segments) {
+            const existing = node.folders.get(segment);
+            if (existing) {
+                node = existing;
+                continue;
+            }
+            const path = node.path ? `${node.path}/${segment}` : segment;
+            const child: GroupNode = { name: segment, path, folders: new Map(), hosts: [] };
+            node.folders.set(segment, child);
+            node = child;
+        }
+        node.hosts.push(profile);
+    }
+    sortTree(root);
+    return root;
+}
+
+function sortTree(node: GroupNode): void {
+    node.hosts.sort((a, b) => (a.name || a.host).localeCompare(b.name || b.host, "zh-CN"));
+    for (const child of node.folders.values()) {
+        sortTree(child);
+    }
+}
+
+function countHosts(node: GroupNode): number {
+    let total = node.hosts.length;
+    for (const child of node.folders.values()) {
+        total += countHosts(child);
+    }
+    return total;
+}
+
+function createHostItem(profile: HostProfile, depth: number): HTMLDivElement {
+    const item = document.createElement("div");
+    item.className = "host-item";
+    item.style.marginLeft = `${depth * 10}px`;
+    item.title = "双击连接，右键菜单";
+
+    const main = document.createElement("div");
+    main.className = "host-main";
+    const line = document.createElement("div");
+    line.className = "host-line";
+    const name = document.createElement("div");
+    name.className = "host-name";
+    name.textContent = profile.name;
+    const isKey = profile.authMethod === AuthMethod.AuthPrivateKey;
+    const badge = document.createElement("span");
+    badge.className = isKey ? "host-badge key" : "host-badge";
+    badge.textContent = isKey ? "密钥" : "口令";
+    line.append(name, badge);
+    const desc = document.createElement("div");
+    desc.className = "host-desc";
+    desc.textContent = `${profile.username}@${profile.host}:${profile.port}`;
+    main.append(line, desc);
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "host-del";
+    del.textContent = "×";
+    del.title = "删除主机";
+    del.addEventListener("contextmenu", (event) => {
+        event.stopPropagation();
+    });
+    del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void deleteHost(profile);
+    });
+
+    item.append(main, del);
+    // 单击不触发编辑，避免误触；右键弹出操作菜单，双击直接连接。
+    item.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showHostContextMenu(profile, event.clientX, event.clientY);
+    });
+    item.addEventListener("dblclick", () => {
+        void connectSavedProfile(profile);
+    });
+    return item;
+}
+
+function renderTree(node: GroupNode, container: HTMLElement, depth: number, searching: boolean): void {
+    const folders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+    for (const folder of folders) {
+        const wrapper = document.createElement("div");
+        const collapsed = collapsedGroups.has(folder.path) && !searching;
+        wrapper.className = collapsed ? "folder collapsed" : "folder";
+
+        const row = document.createElement("div");
+        row.className = "folder-row";
+        row.style.marginLeft = `${depth * 10}px`;
+        row.title = collapsed ? "展开文件夹" : "折叠文件夹";
+        const chevron = document.createElement("span");
+        chevron.className = "folder-chevron";
+        chevron.textContent = "▾";
+        const icon = document.createElement("span");
+        icon.className = "folder-icon";
+        icon.textContent = "📁";
+        const label = document.createElement("span");
+        label.className = "folder-name";
+        label.textContent = folder.name;
+        const count = document.createElement("span");
+        count.className = "folder-count";
+        count.textContent = String(countHosts(folder));
+        row.append(chevron, icon, label, count);
+        row.addEventListener("click", () => {
+            if (collapsedGroups.has(folder.path)) {
+                collapsedGroups.delete(folder.path);
+            } else {
+                collapsedGroups.add(folder.path);
+            }
+            renderHosts(profilesCache);
+        });
+
+        const children = document.createElement("div");
+        children.className = "folder-children";
+        renderTree(folder, children, depth + 1, searching);
+        wrapper.append(row, children);
+        container.appendChild(wrapper);
+    }
+    for (const profile of node.hosts) {
+        container.appendChild(createHostItem(profile, depth));
+    }
+}
+
+function renderGroupOptions(profiles: HostProfile[]): void {
+    const paths = new Set<string>();
+    for (const profile of profiles) {
+        const segments = (profile.group ?? "").split("/").filter((segment) => segment.length > 0);
+        let current = "";
+        for (const segment of segments) {
+            current = current ? `${current}/${segment}` : segment;
+            paths.add(current);
+        }
+    }
+    groupOptions.replaceChildren();
+    for (const path of Array.from(paths).sort((a, b) => a.localeCompare(b, "zh-CN"))) {
+        const option = document.createElement("option");
+        option.value = path;
+        groupOptions.appendChild(option);
+    }
+}
+
+function renderHosts(profiles: HostProfile[]): void {
+    hostList.replaceChildren();
+    if (profiles.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "host-empty";
+        empty.textContent = "暂无保存的主机，点击「新建连接」添加";
+        hostList.appendChild(empty);
+        return;
+    }
+    const keyword = hostSearch.value.trim().toLowerCase();
+    const filtered = keyword === ""
+        ? profiles
+        : profiles.filter((profile) => [profile.name, profile.host, profile.username, String(profile.port), profile.group ?? ""]
+            .some((value) => value.toLowerCase().includes(keyword)));
+    if (filtered.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "host-empty";
+        empty.textContent = `没有匹配「${keyword}」的主机`;
+        hostList.appendChild(empty);
+        return;
+    }
+    renderTree(groupTree(filtered), hostList, 0, keyword !== "");
+}
+
+async function refreshHosts(): Promise<void> {
+    try {
+        const profiles = await ProfileService.List();
+        profilesCache = profiles ?? [];
+        renderGroupOptions(profilesCache);
+        renderHosts(profilesCache);
+    } catch (err) {
+        showToast(String(err));
+    }
+}
+
+function buildProfile(): HostProfile {
+    return {
+        id: editingID,
+        name: fName.value.trim(),
+        group: fGroup.value.trim(),
+        host: fHost.value.trim(),
+        port: Number(fPort.value) || 22,
+        username: fUser.value.trim(),
+        authMethod: fAuth.value as AuthMethod,
+        keyPath: fAuth.value === AuthMethod.AuthPrivateKey ? fKeyPath.value.trim() : "",
+    };
+}
+
+async function persistCredential(profileID: string, password: string, passphrase: string): Promise<void> {
+    try {
+        if (fRemember.checked) {
+            if (password !== "" || passphrase !== "") {
+                await ConnectionService.SaveCredentials(profileID, password, passphrase);
+            }
+        } else {
+            await ConnectionService.DeleteCredentials(profileID);
+        }
+    } catch (err) {
+        showToast(`保存加密凭据失败：${String(err)}`);
+    }
+}
+
+async function saveProfileOnly(): Promise<void> {
+    try {
+        const profile = buildProfile();
+        const saved = await ProfileService.Save(profile);
+        await refreshHosts();
+        if (saved) {
+            await persistCredential(saved.id, fPassword.value, fPassphrase.value);
+        }
+        fPassword.value = "";
+        fPassphrase.value = "";
+        closeModal();
+        setStatus(`已保存主机 ${profile.name || profile.host}（未连接）`);
+    } catch (err) {
+        showToast(String(err));
+    }
+}
+
+function confirmHostKey(info: HostKeyInfo): Promise<boolean> {
+    hkAddress.textContent = info.address;
+    hkFingerprint.textContent = info.fingerprint;
+    hkType.textContent = `密钥类型：${info.keyType}`;
+    // 确认指纹期间先收起连接表单，避免两个弹窗叠在一起被误认为无反应。
+    modal.classList.add("hidden");
+    hostKeyModal.classList.remove("hidden");
+    return new Promise<boolean>((resolve) => {
+        const cleanup = (accepted: boolean): void => {
+            hostKeyModal.classList.add("hidden");
+            if (!accepted) {
+                modal.classList.remove("hidden");
+            }
+            el<HTMLButtonElement>("hk-accept").removeEventListener("click", onAccept);
+            el<HTMLButtonElement>("hk-cancel").removeEventListener("click", onCancel);
+            resolve(accepted);
+        };
+        const onAccept = (): void => cleanup(true);
+        const onCancel = (): void => cleanup(false);
+        el<HTMLButtonElement>("hk-accept").addEventListener("click", onAccept);
+        el<HTMLButtonElement>("hk-cancel").addEventListener("click", onCancel);
+    });
+}
+
+async function performConnect(
+    profile: HostProfile,
+    savedID: string | null,
+    password: string,
+    passphrase: string,
+): Promise<boolean> {
+    setStatus(`正在检查 ${profile.host}:${profile.port} 的主机密钥 ...`);
+    const keyInfo = savedID
+        ? await ConnectionService.InspectHostKey(savedID)
+        : await ConnectionService.InspectHostKeyQuick(profile);
+    if (keyInfo.changed) {
+        showToast("远端主机密钥已变更，已拒绝连接，请人工核对 known_hosts");
+        setStatus("主机密钥变更，已拒绝连接");
+        return false;
+    }
+    if (!keyInfo.known) {
+        const accepted = await confirmHostKey(keyInfo);
+        if (!accepted) {
+            setStatus("已取消连接");
+            return false;
+        }
+        if (savedID) {
+            await ConnectionService.TrustHostKey(savedID);
+        } else {
+            await ConnectionService.TrustHostKeyQuick(profile);
+        }
+    }
+    setStatus(`正在连接 ${profile.username}@${profile.host}:${profile.port} ...`);
+    const info = savedID
+        ? await ConnectionService.Connect(savedID, password, passphrase)
+        : await ConnectionService.ConnectQuick(profile, password, passphrase);
+    setStatus(`会话 ${info.name} 已连接`);
+    return true;
+}
+
+form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const profile = buildProfile();
+    const password = fPassword.value;
+    const passphrase = fPassphrase.value;
+    try {
+        const saved = !skipSaveOnConnect && fSave.checked ? await ProfileService.Save(profile) : null;
+        if (saved) {
+            await refreshHosts();
+            setStatus(`已保存主机 ${saved.name || saved.host}，正在发起连接 ...`);
+        }
+        const savedID = saved ? saved.id : (skipSaveOnConnect ? editingID || null : null);
+        const connected = await performConnect(profile, savedID, password, passphrase);
+        if (connected && savedID) {
+            await persistCredential(savedID, password, passphrase);
+        }
+        // 口令材料用后立即清空，避免驻留 DOM。
+        fPassword.value = "";
+        fPassphrase.value = "";
+        closeModal();
+    } catch (err) {
+        showToast(String(err));
+        setStatus(`连接失败：${String(err)}`);
+        // 信任弹窗确认后连接失败时重新打开表单，方便修正口令或主机参数。
+        modal.classList.remove("hidden");
+    }
+});
+
+fAuth.addEventListener("change", syncAuthFields);
+hostSearch.addEventListener("input", () => renderHosts(profilesCache));
+el<HTMLButtonElement>("btn-close-modal").addEventListener("click", closeModal);
+el<HTMLButtonElement>("btn-save-only").addEventListener("click", () => void saveProfileOnly());
+modal.addEventListener("click", (event) => {
+    if (event.target === modal) {
+        closeModal();
+    }
+});
+
+// 点击空白处、右键其他区域、按 Esc 或窗口失焦时收起右键菜单。
+document.addEventListener("click", (event) => {
+    const target = event.target as Node | null;
+    if (!contextMenu.contains(target)) {
+        hideContextMenu();
+    }
+    if (!target || !menubar.contains(target)) {
+        closeMenus();
+    }
+});
+document.addEventListener("contextmenu", (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest(".host-item")) {
+        hideContextMenu();
+    }
+    closeMenus();
+});
+document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+        hideContextMenu();
+        closeMenus();
+    }
+});
+window.addEventListener("blur", () => {
+    hideContextMenu();
+    closeMenus();
+});
+
+Events.On(EventNames.TerminalOutput, (event) => {
+    const output = event.data as TerminalOutput;
+    const view = views.get(output.sessionId);
+    if (!view) {
+        return;
+    }
+    // 后端以 base64 传输原始字节，先还原为 Uint8Array 再统一分流，
+    // 保证 ZMODEM 二进制流不被 UTF-8 解码破坏。
+    handleTerminalBytes(view, base64ToBytes(output.data));
+});
+
+Events.On(EventNames.SessionState, (event) => {
+    const info = event.data as SessionInfo;
+    if (info.state === "active") {
+        if (!views.has(info.id)) {
+            createSessionView(info);
+        }
+        setStatus(`会话 ${info.name} 已连接`);
+        return;
+    }
+    if (info.state === "failed") {
+        showToast(`${info.name}: ${info.message ?? "连接失败"}`);
+        removeSession(info.id);
+        setStatus("连接失败");
+        return;
+    }
+    if (info.state === "disconnected") {
+        showToast(`${info.name} 已断开`);
+        removeSession(info.id);
+        return;
+    }
+    setStatus(`会话 ${info.name} ${info.state}`);
+});
+
+// ---------- 顶部菜单栏 ----------
+
+interface MenuEntry {
+    label?: string;
+    separator?: boolean;
+    disabled?: boolean;
+    checked?: boolean;
+    swatch?: string;
+    action?: () => void;
+}
+
+interface MenuDefinition {
+    id: string;
+    label: string;
+    entries: () => MenuEntry[];
+}
+
+let openMenuID: string | null = null;
+
+function closeMenus(): void {
+    openMenuID = null;
+    for (const root of menuRoots.querySelectorAll(".menu-root")) {
+        root.classList.remove("open");
+        root.querySelector(".menu-dropdown")?.classList.add("hidden");
+        root.querySelector(".menu-trigger")?.setAttribute("aria-expanded", "false");
+    }
+}
+
+function renderMenuEntries(dropdown: HTMLDivElement, entries: MenuEntry[]): void {
+    dropdown.replaceChildren();
+    for (const entry of entries) {
+        if (entry.separator) {
+            const sep = document.createElement("div");
+            sep.className = "menu-sep";
+            dropdown.appendChild(sep);
+            continue;
+        }
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "menu-item";
+        item.setAttribute("role", "menuitem");
+        item.disabled = entry.disabled === true;
+        if (entry.checked !== undefined) {
+            const check = document.createElement("span");
+            check.className = "menu-check";
+            check.textContent = entry.checked ? "✓" : "";
+            item.appendChild(check);
+        }
+        if (entry.swatch) {
+            const swatch = document.createElement("span");
+            swatch.className = "menu-swatch";
+            swatch.style.background = entry.swatch;
+            item.appendChild(swatch);
+        }
+        const label = document.createElement("span");
+        label.className = "menu-label";
+        label.textContent = entry.label ?? "";
+        item.appendChild(label);
+        item.addEventListener("click", (event) => {
+            event.stopPropagation();
+            if (item.disabled) {
+                return;
+            }
+            closeMenus();
+            entry.action?.();
+        });
+        dropdown.appendChild(item);
+    }
+}
+
+function disconnectActiveSession(): void {
+    if (activeID === null) {
+        return;
+    }
+    void ConnectionService.Disconnect(activeID).catch((err: unknown) => showToast(String(err)));
+}
+
+const MENU_DEFINITIONS: MenuDefinition[] = [
+    {
+        id: "file",
+        label: "文件",
+        entries: () => [
+            { label: "新建连接", action: openModal },
+            {
+                label: "新窗口",
+                action: () => {
+                    void WindowService.OpenWindow().catch((err: unknown) => showToast(String(err)));
+                },
+            },
+            {
+                label: "隐藏到托盘",
+                action: () => {
+                    void WindowService.HideMainWindow().catch((err: unknown) => showToast(String(err)));
+                },
+            },
+            { separator: true },
+            {
+                label: "退出",
+                action: () => {
+                    void WindowService.Quit().catch((err: unknown) => showToast(String(err)));
+                },
+            },
+        ],
+    },
+    {
+        id: "session",
+        label: "会话",
+        entries: () => [
+            { label: "断开当前会话", disabled: activeID === null, action: disconnectActiveSession },
+            {
+                label: "断开全部会话",
+                disabled: views.size === 0,
+                action: () => {
+                    void ConnectionService.DisconnectAll().catch((err: unknown) => showToast(String(err)));
+                },
+            },
+        ],
+    },
+    {
+        id: "view",
+        label: "视图",
+        entries: () => [
+            {
+                label: appRoot.classList.contains("sidebar-collapsed") ? "展开侧栏" : "收起侧栏",
+                action: () => setSidebarCollapsed(!appRoot.classList.contains("sidebar-collapsed"), true),
+            },
+            { label: "恢复默认侧栏宽度", action: () => applySidebarWidth(SIDEBAR_DEFAULT, true) },
+        ],
+    },
+    {
+        id: "theme",
+        label: "终端主题",
+        entries: () => THEMES.map((preset) => ({
+            label: preset.name,
+            checked: preset.id === activeThemeId,
+            swatch: preset.terminal.background ?? "#000000",
+            action: () => applyTheme(preset.id, true),
+        })),
+    },
+    {
+        id: "help",
+        label: "帮助",
+        entries: () => [
+            {
+                label: "操作说明",
+                action: () => showToast("双击主机连接；右键主机打开菜单；拖动侧栏右缘调宽；顶部菜单可切换终端主题。"),
+            },
+            { label: "关于 SSH Terminal", action: () => showToast("SSH Terminal 0.1.0 · Windows SSH 客户端 · Wails v3") },
+        ],
+    },
+];
+
+function openMenu(def: MenuDefinition, root: HTMLDivElement, trigger: HTMLButtonElement, dropdown: HTMLDivElement): void {
+    closeMenus();
+    openMenuID = def.id;
+    renderMenuEntries(dropdown, def.entries());
+    root.classList.add("open");
+    dropdown.classList.remove("hidden");
+    trigger.setAttribute("aria-expanded", "true");
+}
+
+function initMenubar(): void {
+    for (const def of MENU_DEFINITIONS) {
+        const root = document.createElement("div");
+        root.className = "menu-root";
+        const trigger = document.createElement("button");
+        trigger.type = "button";
+        trigger.className = "menu-trigger";
+        trigger.textContent = def.label;
+        trigger.setAttribute("aria-haspopup", "true");
+        trigger.setAttribute("aria-expanded", "false");
+        const dropdown = document.createElement("div");
+        dropdown.className = "menu-dropdown hidden";
+        dropdown.setAttribute("role", "menu");
+        trigger.addEventListener("click", (event) => {
+            event.stopPropagation();
+            if (openMenuID === def.id) {
+                closeMenus();
+            } else {
+                openMenu(def, root, trigger, dropdown);
+            }
+        });
+        // 菜单已展开时，鼠标滑到其他顶级菜单自动切换，符合桌面菜单习惯。
+        trigger.addEventListener("mouseenter", () => {
+            if (openMenuID !== null && openMenuID !== def.id) {
+                openMenu(def, root, trigger, dropdown);
+            }
+        });
+        root.append(trigger, dropdown);
+        menuRoots.appendChild(root);
+    }
+}
+
+initMenubar();
+applyTheme(localStorage.getItem(THEME_STORAGE_KEY) ?? DEFAULT_THEME_ID, false);
+initSidebarResize();
+void refreshHosts();
+setStatus("就绪");
