@@ -184,6 +184,72 @@
     </div>
 </div>
 
+<div id="windterm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="从 WindTerm 导入">
+    <div class="modal-card modal-card-wide">
+        <div class="modal-head">
+            <div>
+                <h3>从 WindTerm 导入</h3>
+                <p class="modal-sub">选择 WindTerm 数据目录（.wind 或安装目录），导入会话与加密保存的凭据</p>
+            </div>
+            <button id="btn-close-windterm" class="btn btn-icon" type="button" aria-label="关闭">×</button>
+        </div>
+
+        <div class="wt-steps">
+            <div class="wt-step">
+                <div class="wt-step-title"><span class="wt-step-no">1</span>选择目录</div>
+                <div class="wt-folder-row">
+                    <input id="wt-folder" type="text" readonly placeholder="尚未选择目录"/>
+                    <button id="wt-choose" class="btn btn-primary" type="button">选择文件夹...</button>
+                    <button id="wt-rescan" class="btn" type="button" disabled>重新扫描</button>
+                </div>
+                <div id="wt-scan-info" class="hint-text"></div>
+            </div>
+
+            <div id="wt-preview-step" class="wt-step hidden">
+                <div class="wt-step-title">
+                    <span class="wt-step-no">2</span>选择要导入的会话
+                    <span id="wt-count" class="label-hint"></span>
+                </div>
+                <div class="wt-toolbar">
+                    <button id="wt-select-all" class="btn btn-ghost btn-sm" type="button">全选</button>
+                    <button id="wt-select-none" class="btn btn-ghost btn-sm" type="button">全不选</button>
+                </div>
+                <div id="wt-session-list" class="wt-session-list"></div>
+                <div id="wt-warnings" class="wt-warnings hidden"></div>
+            </div>
+
+            <div id="wt-options-step" class="wt-step hidden">
+                <div class="wt-step-title"><span class="wt-step-no">3</span>凭据选项</div>
+                <label class="checkbox-row">
+                    <input id="wt-read-passwords" type="checkbox" checked/>
+                    <span>读取 WindTerm 已保存的密码（解密后仅在本机加密保存，不回显）</span>
+                </label>
+                <div id="wt-master-row" class="wt-field">
+                    <label for="wt-master">WindTerm 主密码（未设置可留空）</label>
+                    <input id="wt-master" type="password" autocomplete="off" placeholder="仅用于本次解密，不会保存"/>
+                </div>
+                <label class="checkbox-row">
+                    <input id="wt-overwrite" type="checkbox"/>
+                    <span>覆盖已存在的同来源或同地址主机配置</span>
+                </label>
+            </div>
+
+            <div id="wt-report-step" class="wt-step hidden">
+                <div class="wt-step-title"><span class="wt-step-no">4</span>导入报告</div>
+                <div id="wt-report-summary" class="wt-report-summary"></div>
+                <div id="wt-report-list" class="wt-session-list"></div>
+            </div>
+        </div>
+
+        <div class="modal-actions wt-actions">
+            <span id="wt-status" class="hint-text"></span>
+            <button id="wt-cancel" class="btn" type="button">取消</button>
+            <button id="wt-import" class="btn btn-primary" type="button" disabled>开始导入</button>
+            <button id="wt-done" class="btn btn-primary hidden" type="button">完成</button>
+        </div>
+    </div>
+</div>
+
 <div id="context-menu" class="context-menu hidden" role="menu"></div>
 <div id="toast" class="toast hidden" role="status"></div>
 

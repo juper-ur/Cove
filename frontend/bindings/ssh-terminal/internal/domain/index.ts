@@ -4,7 +4,8 @@
 export {
     AuthMethod,
     SessionState,
-    UpdateStage
+    UpdateStage,
+    WindTermImportStatus
 } from "./models.js";
 
 export type {
@@ -13,5 +14,10 @@ export type {
     SessionInfo,
     TerminalOutput,
     UpdateInfo,
-    UpdateProgress
+    UpdateProgress,
+    WindTermImportItem,
+    WindTermImportOptions,
+    WindTermImportReport,
+    WindTermScanResult,
+    WindTermSession
 } from "./models.js";

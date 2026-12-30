@@ -419,3 +419,70 @@ body.resizing .sidebar { pointer-events: none; }
     background: #251820; border: 1px solid rgba(255, 107, 122, 0.6); color: #ffd7dc;
     font-size: 12.5px; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
 }
+
+/* WindTerm 导入向导 */
+#windterm-modal { z-index: 65; }
+.modal-card-wide { width: 640px; }
+.wt-steps { display: flex; flex-direction: column; gap: 12px; }
+.wt-step {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: rgba(255, 255, 255, 0.015);
+}
+.wt-step-title { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text); font-weight: 600; }
+.wt-step-no {
+    width: 18px; height: 18px; border-radius: 50%; flex: 0 0 auto;
+    display: grid; place-items: center; font-size: 10.5px; color: var(--accent-on);
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+.wt-folder-row { display: flex; gap: 8px; align-items: center; }
+.wt-folder-row input {
+    flex: 1; min-width: 0; padding: 7px 10px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; font-size: 12px;
+}
+.wt-toolbar { display: flex; gap: 6px; }
+.btn-sm { padding: 3px 8px; font-size: 11.5px; }
+.wt-session-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; padding-right: 2px; }
+.wt-session-row {
+    display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--bg); cursor: pointer;
+}
+.wt-session-row:hover { border-color: var(--border-strong); }
+.wt-session-row input { margin-top: 2px; accent-color: var(--accent); }
+.wt-session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.wt-session-name { font-size: 12.5px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-session-meta {
+    display: flex; flex-wrap: wrap; gap: 5px; align-items: center;
+    font-family: Cascadia Mono, Consolas, monospace; font-size: 11px; color: var(--muted);
+}
+.wt-badge {
+    font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-size: 10px; padding: 1px 6px; border-radius: 5px;
+    border: 1px solid var(--border-strong); background: var(--accent-soft); color: var(--accent-text);
+}
+.wt-badge.warn { background: rgba(247, 201, 72, 0.12); border-color: rgba(247, 201, 72, 0.35); color: #ffe08a; }
+.wt-field { display: flex; flex-direction: column; gap: 4px; }
+.wt-field label { font-size: 11.5px; color: var(--muted); }
+.wt-field input {
+    padding: 8px 10px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; font-size: 13px;
+}
+.wt-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(91, 140, 255, 0.16); }
+.wt-warnings {
+    font-size: 11.5px; line-height: 1.5; color: #ffe08a;
+    border: 1px solid rgba(247, 201, 72, 0.3); background: rgba(247, 201, 72, 0.08);
+    border-radius: 8px; padding: 8px 10px; max-height: 110px; overflow-y: auto;
+}
+.wt-report-summary { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+.wt-summary-chip {
+    padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border-strong); background: var(--accent-soft); color: var(--accent-text);
+}
+.wt-summary-chip.needs { background: rgba(247, 201, 72, 0.12); border-color: rgba(247, 201, 72, 0.35); color: #ffe08a; }
+.wt-summary-chip.fail { background: rgba(255, 107, 122, 0.14); border-color: rgba(255, 107, 122, 0.5); color: #ffc9cf; }
+.wt-status-imported { color: var(--ok); }
+.wt-status-needs_reauth { color: #ffe08a; }
+.wt-status-decrypt_failed, .wt-status-parse_failed { color: var(--danger); }
+.wt-status-skipped { color: var(--muted); }
+.wt-actions { align-items: center; }
+.wt-actions #wt-status { margin-right: auto; flex: 1; min-width: 0; }

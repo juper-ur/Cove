@@ -5,12 +5,14 @@ Windows 桌面 SSH 终端客户端，Go 后端使用 `golang.org/x/crypto/ssh`�
 ## 目录结构
 
 - `internal/domain`：领域模型与端口接口（`ProfileRepository`、`Connector`、`Publisher`）
-- `internal/store`：主机配置 JSON 持久化（原子写入）+ `known_hosts` 路径管理
+- `internal/store`：主机配置 JSON 持久化（原子写入）+ `known_hosts` 路径管理 + 旧版 DPAPI 凭据迁移
+- `internal/security`：凭据保险库（系统钥匙串保存 DEK + AES-256-GCM 加密 + SQLite 存储）
+- `internal/windterm`：WindTerm 数据目录定位、会话解析、`autoLogin` 解密与导入器
 - `internal/sshclient`：SSH 连接、known_hosts 校验、PTY 与窗口尺寸同步、输出流泵
 - `internal/session`：多会话状态机与事件发布
 - `internal/update`：GitHub Releases 更新检查、NSIS 安装包下载、SHA256 校验与静默安装
-- `internal/adapter`：Wails 事件总线适配器（终端输出、会话状态、更新进度）
-- `internal/service`：面向前端的 `ProfileService`、`ConnectionService`、`WindowService`、`UpdateService`
+- `internal/adapter`：Wails 事件总线与原生对话框适配器
+- `internal/service`：面向前端的 `ProfileService`、`ConnectionService`、`WindowService`、`FileService`、`UpdateService`、`WindTermService`
 - `main.go`：应用装配、原生菜单、系统托盘与多窗口
 
 ## 构建前准备（Windows）
@@ -37,7 +39,7 @@ wails3 package;
 
 ## 界面操作
 
-- 顶部菜单栏集中所有菜单：「文件」（新建连接 / 新窗口 / 隐藏到托盘 / 退出）、「会话」（断开当前会话 / 断开全部会话）、「视图」（收起或展开侧栏 / 恢复默认侧栏宽度）、「终端主题」（8 套配色预设）、「帮助」（检查更新 / 操作说明 / 关于）。
+- 顶部菜单栏集中所有菜单：「文件」（新建连接 / 从 WindTerm 导入 / 新窗口 / 隐藏到托盘 / 退出）、「会话」（断开当前会话 / 断开全部会话）、「视图」（收起或展开侧栏 / 恢复默认侧栏宽度）、「终端主题」（8 套配色预设）、「帮助」（检查更新 / 操作说明 / 关于）。
 - 终端主题：午夜蓝（默认）、One Dark、Dracula、Nord、Gruvbox、Solarized Dark、Tokyo Night、Monokai；切换时同步作用于所有已打开终端与界面配色（菜单、侧栏、弹窗），选择结果保存在 localStorage，重启后保持。
 - 左侧「已保存主机」：支持按文件夹分类（在连接弹窗「文件夹」填 `生产/Web` 这样的路径即可创建多级目录，文件夹可点击折叠）、关键词搜索（名称/地址/用户名/分组）；主机项显示认证方式徽标，双击连接、右键弹出操作菜单（连接/编辑/删除）、单击不触发编辑，删除前弹确认框。
 - 左侧栏右缘可拖拽调整宽度（最小 168px、最大占窗口宽度 45%，宽度自动记忆；双击手柄或聚焦后按 Enter 恢复默认 280px，方向键可微调），拖窄后终端区域自动放大并同步 PTY 尺寸；标签栏左侧 `☰` 按钮可一键收起/展开侧栏，让终端占满工作区。
@@ -48,10 +50,27 @@ wails3 package;
 ## 主机密钥与凭据
 
 - 首次连接时应用会先获取服务端主机密钥指纹并弹窗确认，用户确认后才写入 `os.UserConfigDir()` 下的 `ssh-terminal\known_hosts`（Windows 通常为 `C:\Users\zhang\AppData\Roaming\ssh-terminal\known_hosts`）；若检测到既有密钥变更则直接拒绝连接，防止中间人攻击。
-- 主机配置（名称、地址、端口、用户名、认证方式、私钥路径）保存在同目录 `profiles.json`，不包含口令。
-- 勾选「记住口令」后，口令与私钥口令用 Windows DPAPI 加密后写入同目录 `credentials.json`；密文与当前 Windows 用户及本机绑定，并混入主机 ID 作为附加熵，复制到其他用户或机器无法解密。双击已保存主机时自动读取解密并直连；删除主机配置会同步清除对应密文。
-- 未勾选「记住口令」时口令仅存在于内存，不落盘。
+- 主机配置（名称、地址、端口、用户名、认证方式、私钥路径、文件夹、导入来源）保存在同目录 `profiles.json`，不包含口令。
+- 勾选「记住口令」后，口令与私钥口令存入凭据保险库：随机数据密钥（DEK）保存在 Windows 凭据管理器（`go-keyring`，服务名 `ssh-terminal-vault`），凭据用 AES-256-GCM 加密后写入同目录 `vault.db`（SQLite，纯 Go 驱动），AAD 绑定主机 ID，密文被挪用到其他条目会解密失败；打开应用时自动清零内存中的 DEK 与临时明文缓冲。
+- 升级自旧版时，启动会自动把旧 `credentials.json`（DPAPI）中的条目迁移到 `vault.db`，成功后旧文件改名为 `credentials.json.migrated` 备份；若系统钥匙串不可用则回退到旧 DPAPI 存储并在日志中告警。
+- 双击已保存主机时自动从保险库读取解密并直连；删除主机配置会同步清除对应密文；未勾选「记住口令」时口令仅存在于内存，不落盘。
 - 当前支持口令与本地私钥（含带口令私钥）认证、30 秒 SSH keepalive；SSH agent 转发与 SFTP 留待后续迭代。
+
+## 从 WindTerm 导入
+
+入口：「文件 → 从 WindTerm 导入...」打开向导。
+
+1. **选择目录**：用系统对话框选择 WindTerm 数据目录（可选 `.wind`、安装目录或 `%APPDATA%` 等任意一层）；应用会在所选目录及最多 3 级父目录中依次探测 `profiles/default.v10/terminal/user.sessions` 与 `.wind/profiles/default.v10/terminal/user.sessions`，并用 `profiles/*/terminal/user.sessions` 兼容其他版本目录。
+2. **预览勾选**：列出会话的名称、`user@host:port`、分组、私钥文件是否存在、是否有已保存密码；解析失败的条目与缺失私钥只作为警告展示，不阻断其余会话。预览不包含任何密文或口令。
+3. **凭据选项**：可勾选「读取已保存的密码」并输入 WindTerm 主密码（未设置主密码留空）。解密算法：PBKDF2-HMAC-SHA3-512（100,000 轮）派生 48 字节，前 32 字节为 AES-256-CBC 密钥、后 16 字节为 IV，盐取 `user.config` 的 `application.fingerprint`；解密后的明文仅在内存中解析并立即写入本地保险库，不落盘、不回显、不进入日志或前端事件。缺少指纹、主密码错误或数据格式不兼容时该会话标记「解密失败」，主机配置仍会导入并提示需重录凭据。
+4. **导入报告**：汇总「导入成功（含凭据）」「导入成功（需重录）」「已跳过」「解密失败」「解析失败」并逐条列出原因；主密码输入框在任何关闭路径都会清空。
+
+导入规则：
+
+- 会话以 WindTerm UUID 记录到 `HostProfile.ImportOrigin`，重复导入同一目录时已存在条目自动跳过（幂等）。
+- 同 `host+port+username` 的已有主机会跳过；勾选「覆盖已存在」后更新原主机记录（保留原 ID）而不是新增；名称冲突时追加 ` (imported)` / ` (imported N)` 后缀。
+- 有可用私钥的会话按私钥认证导入（若解密出口令则存入私钥口令）；仅有密码的按口令认证并把密码写入保险库；无密码且无私钥的标记「需重录凭据」。
+- **注意**：WindTerm 数据格式与 `autoLogin` 解密算法来自社区逆向实现，官方未承诺格式稳定；本仓库单测使用同算法自造的离线样本验证了解析、解密、路径探测、冲突与幂等逻辑，但尚未用真实 WindTerm 数据样本实测，首次使用请核对导入结果。
 
 ## 安装包与自动更新
 

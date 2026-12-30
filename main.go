@@ -3,15 +3,19 @@ package main
 import (
 	"embed"
 	"log"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"ssh-terminal/internal/adapter"
+	"ssh-terminal/internal/domain"
+	"ssh-terminal/internal/security"
 	"ssh-terminal/internal/service"
 	"ssh-terminal/internal/session"
 	"ssh-terminal/internal/sshclient"
 	"ssh-terminal/internal/store"
 	"ssh-terminal/internal/update"
+	"ssh-terminal/internal/windterm"
 )
 
 //go:embed all:frontend/dist
@@ -64,18 +68,18 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	creds, err := store.NewDPCredentialStore()
-	if err != nil {
-		log.Fatal(err)
-	}
+	creds, closeCreds := openCredentialStore()
 	publisher := &adapter.WailsPublisher{}
 	connector := sshclient.NewCryptoConnector()
 	manager := session.NewManager(connector, publisher)
 	actions := &appActions{}
 
+	fileDialogs := adapter.NewWailsFileDialogs(nil)
 	profileService := service.NewProfileService(repo, creds)
 	connectionService := service.NewConnectionService(manager, repo, connector, creds)
 	windowService := service.NewWindowService(actions)
+	fileService := service.NewFileService(fileDialogs)
+	windtermService := service.NewWindTermService(windterm.NewImporter(repo, creds), fileDialogs)
 	updater, err := update.NewUpdater(&update.Options{
 		CurrentVersion:  update.Version,
 		Source:          update.NewGitHubSource(update.DefaultRepository),
@@ -84,11 +88,10 @@ func main() {
 		Quit:            actions.Quit,
 	})
 	if err != nil {
+		closeCreds()
 		log.Fatal(err)
 	}
 	updateService := service.NewUpdateService(updater)
-	fileDialogs := adapter.NewWailsFileDialogs(nil)
-	fileService := service.NewFileService(fileDialogs)
 
 	app := application.New(application.Options{
 		Name:        "ssh-terminal",
@@ -102,6 +105,7 @@ func main() {
 			application.NewService(windowService),
 			application.NewService(fileService),
 			application.NewService(updateService),
+			application.NewService(windtermService),
 		},
 		OnShutdown: func() {
 			// 应用退出前关闭所有 SSH 会话，避免远端残留 PTY 进程。
@@ -127,8 +131,36 @@ func main() {
 	setupTray(app, actions)
 
 	if err := app.Run(); err != nil {
+		closeCreds()
 		log.Fatal(err)
 	}
+	closeCreds()
+}
+
+// openCredentialStore 优先打开基于系统钥匙串的凭据保险库；
+// 钥匙串不可用时回退到旧版 DPAPI 存储，保证应用仍可启动。
+// 返回的清理函数用于在退出时关闭保险库并清零内存密钥。
+func openCredentialStore() (credStore domain.CredentialStore, cleanup func()) {
+	dir, err := store.ConfigDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	vault, err := security.OpenVault(filepath.Join(dir, "vault.db"), security.KeyringKeyProvider{})
+	if err != nil {
+		log.Printf("警告：初始化凭据保险库失败，回退到 DPAPI 存储: %v", err)
+		dpapi, dpErr := store.NewDPCredentialStore()
+		if dpErr != nil {
+			log.Fatal(dpErr)
+		}
+		return dpapi, func() {}
+	}
+	migrated, migrateErr := store.MigrateLegacyCredentials(vault)
+	if migrateErr != nil {
+		log.Printf("警告：迁移旧版 DPAPI 凭据失败（旧文件已保留）: %v", migrateErr)
+	} else if migrated > 0 {
+		log.Printf("已将 %d 条旧版 DPAPI 凭据迁移到凭据保险库", migrated)
+	}
+	return vault, func() { _ = vault.Close() }
 }
 
 func setupMenu(app *application.App, actions *appActions) {

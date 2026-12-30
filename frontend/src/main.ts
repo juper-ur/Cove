@@ -9,6 +9,7 @@ import * as ConnectionService from "../bindings/ssh-terminal/internal/service/co
 import * as FileService from "../bindings/ssh-terminal/internal/service/fileservice.js";
 import * as ProfileService from "../bindings/ssh-terminal/internal/service/profileservice.js";
 import * as UpdateService from "../bindings/ssh-terminal/internal/service/updateservice.js";
+import * as WindTermService from "../bindings/ssh-terminal/internal/service/windtermservice.js";
 import * as WindowService from "../bindings/ssh-terminal/internal/service/windowservice.js";
 import {
     AuthMethod,
@@ -19,6 +20,9 @@ import {
     type TerminalOutput,
     type UpdateInfo,
     type UpdateProgress,
+    type WindTermImportOptions,
+    type WindTermImportReport,
+    type WindTermScanResult,
 } from "../bindings/ssh-terminal/internal/domain/models.js";
 import * as EventNames from "../bindings/events/index.js";
 
@@ -1455,6 +1459,9 @@ document.addEventListener("keydown", (event) => {
         if (!updateModal.classList.contains("hidden")) {
             closeUpdateModal();
         }
+        if (!el<HTMLDivElement>("windterm-modal").classList.contains("hidden")) {
+            closeWindTermModal();
+        }
     }
 });
 window.addEventListener("blur", () => {
@@ -1675,6 +1682,326 @@ interface MenuEntry {
     action?: () => void;
 }
 
+// ---------- WindTerm 导入向导 ----------
+
+const WINDTERM_STATUS_LABELS: Record<string, string> = {
+    imported: "已导入（含凭据）",
+    needs_reauth: "已导入（需重录凭据）",
+    decrypt_failed: "解密失败（会话已导入）",
+    parse_failed: "解析失败",
+    skipped: "已跳过",
+};
+
+let windTermResult: WindTermScanResult | null = null;
+let windTermSelected = new Set<string>();
+
+function appendWindTermBadge(parent: HTMLElement, text: string, warn = false): void {
+    const badge = document.createElement("span");
+    badge.className = warn ? "wt-badge warn" : "wt-badge";
+    badge.textContent = text;
+    parent.appendChild(badge);
+}
+
+function updateWindTermActionState(): void {
+    const importBtn = el<HTMLButtonElement>("wt-import");
+    const sessions = windTermResult?.sessions ?? [];
+    importBtn.disabled = windTermResult === null || windTermSelected.size === 0;
+    el<HTMLSpanElement>("wt-count").textContent = windTermResult
+        ? `已选 ${windTermSelected.size} / ${sessions.length}`
+        : "";
+}
+
+function renderWindTermSessions(): void {
+    const list = el<HTMLDivElement>("wt-session-list");
+    list.replaceChildren();
+    const sessions = windTermResult?.sessions ?? [];
+    if (sessions.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "hint-text";
+        empty.textContent = "未找到可导入的会话";
+        list.appendChild(empty);
+        return;
+    }
+    for (const session of sessions) {
+        const row = document.createElement("label");
+        row.className = "wt-session-row";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = windTermSelected.has(session.id);
+        checkbox.addEventListener("change", () => {
+            if (checkbox.checked) {
+                windTermSelected.add(session.id);
+            } else {
+                windTermSelected.delete(session.id);
+            }
+            updateWindTermActionState();
+        });
+        const main = document.createElement("div");
+        main.className = "wt-session-main";
+        const name = document.createElement("div");
+        name.className = "wt-session-name";
+        name.textContent = session.name || session.host;
+        const meta = document.createElement("div");
+        meta.className = "wt-session-meta";
+        const address = document.createElement("span");
+        address.textContent = `${session.username || "?"}@${session.host}:${session.port}`;
+        meta.appendChild(address);
+        if (session.group) {
+            appendWindTermBadge(meta, `分组 ${session.group}`);
+        }
+        if (session.identityFile) {
+            appendWindTermBadge(meta, session.identityFileExists ? "私钥" : "私钥缺失", !session.identityFileExists);
+        }
+        if (session.hasAutoLogin) {
+            appendWindTermBadge(meta, "已保存密码");
+        }
+        main.append(name, meta);
+        row.append(checkbox, main);
+        list.appendChild(row);
+    }
+}
+
+function renderWindTermWarnings(warnings: string[]): void {
+    const box = el<HTMLDivElement>("wt-warnings");
+    box.replaceChildren();
+    if (warnings.length === 0) {
+        box.classList.add("hidden");
+        return;
+    }
+    for (const warning of warnings) {
+        const line = document.createElement("div");
+        line.textContent = warning;
+        box.appendChild(line);
+    }
+    box.classList.remove("hidden");
+}
+
+function resetWindTermModal(): void {
+    windTermResult = null;
+    windTermSelected = new Set<string>();
+    el<HTMLInputElement>("wt-folder").value = "";
+    el<HTMLInputElement>("wt-master").value = "";
+    el<HTMLInputElement>("wt-read-passwords").checked = true;
+    el<HTMLInputElement>("wt-overwrite").checked = false;
+    el<HTMLDivElement>("wt-scan-info").textContent = "";
+    el<HTMLDivElement>("wt-preview-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-options-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-report-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-session-list").replaceChildren();
+    el<HTMLDivElement>("wt-report-list").replaceChildren();
+    el<HTMLDivElement>("wt-report-summary").replaceChildren();
+    el<HTMLDivElement>("wt-warnings").classList.add("hidden");
+    el<HTMLButtonElement>("wt-rescan").disabled = true;
+    el<HTMLButtonElement>("wt-import").classList.remove("hidden");
+    el<HTMLButtonElement>("wt-import").disabled = true;
+    el<HTMLButtonElement>("wt-done").classList.add("hidden");
+    el<HTMLButtonElement>("wt-cancel").classList.remove("hidden");
+    el<HTMLSpanElement>("wt-status").textContent = "请选择 WindTerm 数据目录";
+}
+
+function openWindTermModal(): void {
+    resetWindTermModal();
+    el<HTMLDivElement>("windterm-modal").classList.remove("hidden");
+}
+
+function closeWindTermModal(): void {
+    // 无论是否导入成功，关闭时都清空主密码输入框，避免凭据驻留 DOM。
+    el<HTMLInputElement>("wt-master").value = "";
+    el<HTMLDivElement>("windterm-modal").classList.add("hidden");
+}
+
+function applyWindTermPasswordInputs(): void {
+    const result = windTermResult;
+    const hasFingerprint = result !== null && result.hasFingerprint;
+    const readPasswords = el<HTMLInputElement>("wt-read-passwords");
+    const masterInput = el<HTMLInputElement>("wt-master");
+    readPasswords.disabled = !hasFingerprint;
+    if (!hasFingerprint) {
+        readPasswords.checked = false;
+    }
+    masterInput.disabled = !hasFingerprint || !readPasswords.checked;
+    if (masterInput.disabled) {
+        masterInput.value = "";
+    }
+}
+
+function renderWindTermPreview(result: WindTermScanResult): void {
+    const sessions = result.sessions ?? [];
+    el<HTMLDivElement>("wt-scan-info").textContent =
+        `会话文件：${result.sessionsFile}` +
+        (result.configFile ? `；配置文件：${result.configFile}` : "；未找到 user.config") +
+        (result.hasFingerprint ? "" : "（缺少指纹，无法解密已保存密码）");
+    el<HTMLDivElement>("wt-preview-step").classList.remove("hidden");
+    el<HTMLDivElement>("wt-options-step").classList.remove("hidden");
+    el<HTMLDivElement>("wt-report-step").classList.add("hidden");
+    renderWindTermSessions();
+    renderWindTermWarnings(result.warnings ?? []);
+    applyWindTermPasswordInputs();
+    updateWindTermActionState();
+    el<HTMLSpanElement>("wt-status").textContent =
+        sessions.length === 0 ? "该目录下没有可导入的会话" : `发现 ${sessions.length} 个会话`;
+}
+
+async function scanWindTermFolder(folder: string): Promise<void> {
+    el<HTMLSpanElement>("wt-status").textContent = "正在扫描 ...";
+    try {
+        const result = await WindTermService.Scan(folder);
+        windTermResult = result;
+        windTermSelected = new Set((result.sessions ?? []).map((session) => session.id));
+        el<HTMLInputElement>("wt-folder").value = result.folder || folder;
+        el<HTMLButtonElement>("wt-rescan").disabled = false;
+        renderWindTermPreview(result);
+    } catch (err) {
+        windTermResult = null;
+        windTermSelected = new Set<string>();
+        el<HTMLSpanElement>("wt-status").textContent = "扫描失败";
+        updateWindTermActionState();
+        showToast(String(err));
+    }
+}
+
+async function chooseWindTermFolder(): Promise<void> {
+    try {
+        const folder = await WindTermService.ChooseFolder();
+        if (!folder) {
+            return;
+        }
+        el<HTMLInputElement>("wt-folder").value = folder;
+        el<HTMLButtonElement>("wt-rescan").disabled = false;
+        await scanWindTermFolder(folder);
+    } catch (err) {
+        showToast(String(err));
+    }
+}
+
+function appendWindTermSummaryChip(text: string, kind = ""): void {
+    const chip = document.createElement("span");
+    chip.className = kind === "" ? "wt-summary-chip" : `wt-summary-chip ${kind}`;
+    chip.textContent = text;
+    el<HTMLDivElement>("wt-report-summary").appendChild(chip);
+}
+
+function renderWindTermReport(report: WindTermImportReport): void {
+    el<HTMLDivElement>("wt-preview-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-options-step").classList.add("hidden");
+    el<HTMLDivElement>("wt-report-step").classList.remove("hidden");
+    el<HTMLButtonElement>("wt-import").classList.add("hidden");
+    el<HTMLButtonElement>("wt-cancel").classList.add("hidden");
+    el<HTMLButtonElement>("wt-done").classList.remove("hidden");
+    el<HTMLSpanElement>("wt-status").textContent = "";
+
+    const summary = el<HTMLDivElement>("wt-report-summary");
+    summary.replaceChildren();
+    appendWindTermSummaryChip(`导入成功 ${report.imported}`);
+    appendWindTermSummaryChip(`需重录凭据 ${report.needsReauth}`, "needs");
+    appendWindTermSummaryChip(`已跳过 ${report.skipped}`);
+    appendWindTermSummaryChip(`解密失败 ${report.decryptFailed}`, "fail");
+    appendWindTermSummaryChip(`解析失败 ${report.parseFailed}`, "fail");
+
+    const list = el<HTMLDivElement>("wt-report-list");
+    list.replaceChildren();
+    for (const item of report.items ?? []) {
+        const row = document.createElement("div");
+        row.className = "wt-session-row";
+        row.style.cursor = "default";
+        const main = document.createElement("div");
+        main.className = "wt-session-main";
+        const name = document.createElement("div");
+        name.className = "wt-session-name";
+        name.textContent = item.name || item.sessionId;
+        const meta = document.createElement("div");
+        meta.className = "wt-session-meta";
+        const status = String(item.status);
+        if (item.address) {
+            const address = document.createElement("span");
+            address.textContent = item.address;
+            meta.appendChild(address);
+        }
+        const badge = document.createElement("span");
+        badge.className = `wt-badge wt-status-${status}`;
+        badge.textContent = WINDTERM_STATUS_LABELS[status] ?? status;
+        meta.appendChild(badge);
+        main.append(name, meta);
+        if (item.message) {
+            const message = document.createElement("div");
+            message.className = "hint-text";
+            message.textContent = item.message;
+            main.appendChild(message);
+        }
+        row.appendChild(main);
+        list.appendChild(row);
+    }
+}
+
+async function runWindTermImport(): Promise<void> {
+    const result = windTermResult;
+    if (!result || windTermSelected.size === 0) {
+        showToast("请先选择至少一个会话");
+        return;
+    }
+    const masterInput = el<HTMLInputElement>("wt-master");
+    const readPasswords = el<HTMLInputElement>("wt-read-passwords").checked;
+    const options: WindTermImportOptions = {
+        folder: result.folder,
+        sessionIds: Array.from(windTermSelected),
+        masterPassword: readPasswords ? masterInput.value : "",
+        readPasswords,
+        overwrite: el<HTMLInputElement>("wt-overwrite").checked,
+    };
+    const importBtn = el<HTMLButtonElement>("wt-import");
+    importBtn.disabled = true;
+    el<HTMLSpanElement>("wt-status").textContent = "正在导入 ...";
+    try {
+        const report = await WindTermService.Import(options);
+        masterInput.value = "";
+        renderWindTermReport(report);
+        await refreshHosts();
+        setStatus(
+            `WindTerm 导入完成：成功 ${report.imported}，需重录 ${report.needsReauth}，` +
+            `跳过 ${report.skipped}，解密失败 ${report.decryptFailed}，解析失败 ${report.parseFailed}`,
+        );
+    } catch (err) {
+        el<HTMLSpanElement>("wt-status").textContent = "导入失败";
+        importBtn.disabled = windTermSelected.size === 0;
+        showToast(String(err));
+    }
+}
+
+function initWindTermWizard(): void {
+    el<HTMLButtonElement>("wt-choose").addEventListener("click", () => { void chooseWindTermFolder(); });
+    el<HTMLButtonElement>("wt-rescan").addEventListener("click", () => {
+        const folder = el<HTMLInputElement>("wt-folder").value.trim();
+        if (folder !== "") {
+            void scanWindTermFolder(folder);
+        }
+    });
+    el<HTMLButtonElement>("wt-select-all").addEventListener("click", () => {
+        windTermSelected = new Set((windTermResult?.sessions ?? []).map((session) => session.id));
+        renderWindTermSessions();
+        updateWindTermActionState();
+    });
+    el<HTMLButtonElement>("wt-select-none").addEventListener("click", () => {
+        windTermSelected = new Set<string>();
+        renderWindTermSessions();
+        updateWindTermActionState();
+    });
+    el<HTMLInputElement>("wt-read-passwords").addEventListener("change", applyWindTermPasswordInputs);
+    el<HTMLInputElement>("wt-overwrite").addEventListener("change", () => {
+        el<HTMLSpanElement>("wt-status").textContent = el<HTMLInputElement>("wt-overwrite").checked
+            ? "将覆盖已存在的同来源或同地址主机配置"
+            : "";
+    });
+    el<HTMLButtonElement>("wt-import").addEventListener("click", () => { void runWindTermImport(); });
+    el<HTMLButtonElement>("wt-cancel").addEventListener("click", closeWindTermModal);
+    el<HTMLButtonElement>("wt-done").addEventListener("click", closeWindTermModal);
+    el<HTMLButtonElement>("btn-close-windterm").addEventListener("click", closeWindTermModal);
+    el<HTMLDivElement>("windterm-modal").addEventListener("click", (event) => {
+        if (event.target === el<HTMLDivElement>("windterm-modal")) {
+            closeWindTermModal();
+        }
+    });
+}
+
 interface MenuDefinition {
     id: string;
     label: string;
@@ -1758,6 +2085,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
         label: "文件",
         entries: () => [
             { label: "新建连接", action: openModal },
+            { label: "从 WindTerm 导入...", action: openWindTermModal },
             {
                 label: "新窗口",
                 action: () => {
@@ -1822,7 +2150,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
             { separator: true },
             {
                 label: "操作说明",
-                action: () => showToast("双击主机连接；右键主机打开菜单；拖动侧栏右缘调宽；顶部菜单可切换终端主题。"),
+                action: () => showToast("双击主机连接；右键主机打开菜单；拖动侧栏右缘调宽；顶部菜单可切换终端主题；文件 → 从 WindTerm 导入可批量迁移会话。"),
             },
             { label: "关于 SSH Terminal", action: () => { void showAboutDialog(); } },
         ],
@@ -1875,6 +2203,7 @@ Events.On(EventNames.UpdateProgress, (event) => {
 });
 
 initMenubar();
+initWindTermWizard();
 applyTheme(localStorage.getItem(THEME_STORAGE_KEY) ?? DEFAULT_THEME_ID, false);
 initSidebarResize();
 void refreshHosts();

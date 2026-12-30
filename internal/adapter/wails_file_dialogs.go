@@ -44,3 +44,19 @@ func (d *WailsFileDialogs) ChooseOpenPaths() ([]string, error) {
 	}
 	return paths, nil
 }
+
+// ChooseDirectory 弹出目录选择对话框并返回用户选择的目录；取消时返回空字符串。
+func (d *WailsFileDialogs) ChooseDirectory(title string) (string, error) {
+	if d.app == nil {
+		return "", nil
+	}
+	path, err := d.app.Dialog.OpenFile().
+		CanChooseDirectories(true).
+		CanChooseFiles(false).
+		SetTitle(title).
+		PromptForSingleSelection()
+	if err != nil {
+		return "", fmt.Errorf("打开目录选择对话框失败: %w", err)
+	}
+	return path, nil
+}

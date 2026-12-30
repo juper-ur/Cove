@@ -50,6 +50,11 @@ export interface HostProfile {
     "group"?: string;
 
     /**
+     * ImportOrigin 记录外部导入来源（如 WindTerm 会话 UUID），用于重复导入幂等。
+     */
+    "importOrigin"?: string;
+
+    /**
      * CreatedAt 使用 RFC3339 字符串：前端新建主机时该字段为空，
      * 若声明为 time.Time，Wails 绑定层会因解析空字符串而报错。
      */
@@ -166,3 +171,100 @@ export enum UpdateStage {
      */
     UpdateStageError = "error",
 };
+
+/**
+ * WindTermImportItem 是导入报告中单条会话的处理结果。
+ */
+export interface WindTermImportItem {
+    "sessionId": string;
+    "name": string;
+    "address"?: string;
+    "status": WindTermImportStatus;
+    "message"?: string;
+}
+
+/**
+ * WindTermImportOptions 是执行导入时的选项；MasterPassword 仅在内存中使用。
+ */
+export interface WindTermImportOptions {
+    "folder": string;
+    "sessionIds"?: string[] | null;
+    "masterPassword": string;
+    "readPasswords": boolean;
+    "overwrite": boolean;
+}
+
+/**
+ * WindTermImportReport 汇总一次导入的结果，不包含任何明文口令。
+ */
+export interface WindTermImportReport {
+    "imported": number;
+    "needsReauth": number;
+    "skipped": number;
+    "parseFailed": number;
+    "decryptFailed": number;
+    "items": WindTermImportItem[] | null;
+}
+
+/**
+ * WindTermImportStatus 表示单条会话的导入结果类型。
+ */
+export enum WindTermImportStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * WindTermStatusImported 表示会话与凭据均导入成功。
+     */
+    WindTermStatusImported = "imported",
+
+    /**
+     * WindTermStatusNeedsReauth 表示会话已导入，但凭据需要用户后续重录。
+     */
+    WindTermStatusNeedsReauth = "needs_reauth",
+
+    /**
+     * WindTermStatusDecryptFailed 表示 autoLogin 解密失败，会话仍已导入。
+     */
+    WindTermStatusDecryptFailed = "decrypt_failed",
+
+    /**
+     * WindTermStatusParseFailed 表示该条记录无法解析出必要字段。
+     */
+    WindTermStatusParseFailed = "parse_failed",
+
+    /**
+     * WindTermStatusSkipped 表示因重复或用户未勾选而跳过。
+     */
+    WindTermStatusSkipped = "skipped",
+};
+
+/**
+ * WindTermScanResult 是一次目录扫描的预览结果。
+ */
+export interface WindTermScanResult {
+    "folder": string;
+    "sessionsFile": string;
+    "configFile"?: string;
+    "hasFingerprint": boolean;
+    "sessions": WindTermSession[] | null;
+    "warnings"?: string[] | null;
+}
+
+/**
+ * WindTermSession 是从 WindTerm user.sessions 解析出的会话预览项。
+ * 该结构只包含非敏感字段，autoLogin 密文与解密后的口令绝不进入前端 DTO。
+ */
+export interface WindTermSession {
+    "id": string;
+    "name": string;
+    "host": string;
+    "port": number;
+    "username": string;
+    "group"?: string;
+    "identityFile"?: string;
+    "identityFileExists": boolean;
+    "hasAutoLogin": boolean;
+}

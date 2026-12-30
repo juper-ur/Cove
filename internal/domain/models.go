@@ -23,6 +23,8 @@ type HostProfile struct {
 	KeyPath    string     `json:"keyPath,omitempty"`
 	// Group 是主机所属文件夹路径，如 "生产/Web"；空值表示未分组。
 	Group string `json:"group,omitempty"`
+	// ImportOrigin 记录外部导入来源（如 WindTerm 会话 UUID），用于重复导入幂等。
+	ImportOrigin string `json:"importOrigin,omitempty"`
 	// CreatedAt 使用 RFC3339 字符串：前端新建主机时该字段为空，
 	// 若声明为 time.Time，Wails 绑定层会因解析空字符串而报错。
 	CreatedAt string `json:"createdAt,omitempty"`
@@ -132,4 +134,72 @@ type UpdateProgress struct {
 	Total         int64       `json:"total"`
 	Percent       int         `json:"percent"`
 	Message       string      `json:"message,omitempty"`
+}
+
+// WindTermSession 是从 WindTerm user.sessions 解析出的会话预览项。
+// 该结构只包含非敏感字段，autoLogin 密文与解密后的口令绝不进入前端 DTO。
+type WindTermSession struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Host               string `json:"host"`
+	Port               int    `json:"port"`
+	Username           string `json:"username"`
+	Group              string `json:"group,omitempty"`
+	IdentityFile       string `json:"identityFile,omitempty"`
+	IdentityFileExists bool   `json:"identityFileExists"`
+	HasAutoLogin       bool   `json:"hasAutoLogin"`
+}
+
+// WindTermScanResult 是一次目录扫描的预览结果。
+type WindTermScanResult struct {
+	Folder         string            `json:"folder"`
+	SessionsFile   string            `json:"sessionsFile"`
+	ConfigFile     string            `json:"configFile,omitempty"`
+	HasFingerprint bool              `json:"hasFingerprint"`
+	Sessions       []WindTermSession `json:"sessions"`
+	Warnings       []string          `json:"warnings,omitempty"`
+}
+
+// WindTermImportOptions 是执行导入时的选项；MasterPassword 仅在内存中使用。
+type WindTermImportOptions struct {
+	Folder         string   `json:"folder"`
+	SessionIDs     []string `json:"sessionIds,omitempty"`
+	MasterPassword string   `json:"masterPassword"`
+	ReadPasswords  bool     `json:"readPasswords"`
+	Overwrite      bool     `json:"overwrite"`
+}
+
+// WindTermImportStatus 表示单条会话的导入结果类型。
+type WindTermImportStatus string
+
+const (
+	// WindTermStatusImported 表示会话与凭据均导入成功。
+	WindTermStatusImported WindTermImportStatus = "imported"
+	// WindTermStatusNeedsReauth 表示会话已导入，但凭据需要用户后续重录。
+	WindTermStatusNeedsReauth WindTermImportStatus = "needs_reauth"
+	// WindTermStatusDecryptFailed 表示 autoLogin 解密失败，会话仍已导入。
+	WindTermStatusDecryptFailed WindTermImportStatus = "decrypt_failed"
+	// WindTermStatusParseFailed 表示该条记录无法解析出必要字段。
+	WindTermStatusParseFailed WindTermImportStatus = "parse_failed"
+	// WindTermStatusSkipped 表示因重复或用户未勾选而跳过。
+	WindTermStatusSkipped WindTermImportStatus = "skipped"
+)
+
+// WindTermImportItem 是导入报告中单条会话的处理结果。
+type WindTermImportItem struct {
+	SessionID string               `json:"sessionId"`
+	Name      string               `json:"name"`
+	Address   string               `json:"address,omitempty"`
+	Status    WindTermImportStatus `json:"status"`
+	Message   string               `json:"message,omitempty"`
+}
+
+// WindTermImportReport 汇总一次导入的结果，不包含任何明文口令。
+type WindTermImportReport struct {
+	Imported      int                  `json:"imported"`
+	NeedsReauth   int                  `json:"needsReauth"`
+	Skipped       int                  `json:"skipped"`
+	ParseFailed   int                  `json:"parseFailed"`
+	DecryptFailed int                  `json:"decryptFailed"`
+	Items         []WindTermImportItem `json:"items"`
 }
