@@ -141,16 +141,15 @@ func parseEntry(key string, raw json.RawMessage) (ParsedSession, bool, error) {
 	if err != nil {
 		return ParsedSession{}, false, errors.New("不是有效的 JSON 对象")
 	}
-	if isSkippedType(decoded) {
+	if isSkippedType(decoded) || !isSSHSession(decoded) {
 		return ParsedSession{}, true, nil
 	}
-	id := firstNonEmpty(stringValue(decoded, "id", "uuid", "sessionId", "sessionID"), key)
+	id := firstNonEmpty(stringValue(decoded, "session.uuid", "session.id", "id", "uuid", "sessionId", "sessionID"), key)
 	sessionScope := decoded
 	if child, ok := decoded["session"].(map[string]any); ok {
 		sessionScope = child
 	}
-	host := firstNonEmpty(stringValue(sessionScope, "host", "hostName", "hostname", "ip", "address", "addr"),
-		stringValue(decoded, "host", "hostName", "hostname", "ip", "address", "addr"))
+	host, targetUser := resolveHost(decoded, sessionScope)
 	if host == "" {
 		return ParsedSession{}, false, errors.New("缺少主机地址")
 	}
@@ -158,20 +157,9 @@ func parseEntry(key string, raw json.RawMessage) (ParsedSession, bool, error) {
 	if err != nil {
 		return ParsedSession{}, false, err
 	}
-	username := firstNonEmpty(
-		stringValue(sessionScope, "username", "userName", "user", "login", "loginUser"),
-		stringValue(decoded, "username", "userName", "user", "login", "loginUser"),
-	)
-	name := firstNonEmpty(
-		stringValue(decoded, "name", "label", "title", "sessionName"),
-		stringValue(sessionScope, "name", "label", "title", "sessionName"),
-		host,
-	)
-	identityFile := firstNonEmpty(
-		stringValue(sessionScope, "identityfilePath", "identityFilePath", "identityFile", "identity_file",
-			"privateKeyPath", "privateKey", "keyPath", "keyFile"),
-		stringValue(decoded, "identityfilePath", "identityFilePath", "identityFile", "privateKeyPath", "keyPath"),
-	)
+	username := resolveUsername(decoded, sessionScope, targetUser)
+	name := resolveName(decoded, sessionScope, host)
+	identityFile := resolveIdentityFile(decoded, sessionScope)
 	autoLogin := extractAutoLogin(sessionScope, decoded)
 	group := resolveGroup(decoded, sessionScope)
 
@@ -188,6 +176,73 @@ func parseEntry(key string, raw json.RawMessage) (ParsedSession, bool, error) {
 		},
 		AutoLogin: autoLogin,
 	}, false, nil
+}
+
+// isSSHSession 过滤非 SSH 会话（WindTerm 中 Shell、Telnet、Serial 等协议）。
+// 无 protocol 字段的旧格式样本保持兼容，交由字段解析判断。
+func isSSHSession(object map[string]any) bool {
+	protocol := strings.ToLower(stringValue(object, "session.protocol", "protocol"))
+	switch protocol {
+	case "", "ssh":
+		return true
+	default:
+		return false
+	}
+}
+
+// resolveHost 从嵌套 host 字段或 WindTerm 的 session.target（形如 user@host）解析主机与用户名。
+func resolveHost(root, sessionScope map[string]any) (host, targetUser string) {
+	host, targetUser = splitTarget(stringValue(root, "session.target", "target"))
+	explicit := firstNonEmpty(
+		stringValue(sessionScope, "host", "hostName", "hostname", "ip", "address", "addr"),
+		stringValue(root, "host", "hostName", "hostname", "ip", "address", "addr",
+			"session.host", "session.hostName", "session.hostname", "session.address"),
+	)
+	if explicit != "" {
+		return explicit, targetUser
+	}
+	return host, targetUser
+}
+
+// splitTarget 拆分 WindTerm session.target 的 user@host 形式，保留 IPv6 方括号内容原样。
+func splitTarget(target string) (host, username string) {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return "", ""
+	}
+	if at := strings.LastIndex(trimmed, "@"); at >= 0 {
+		return trimmed[at+1:], trimmed[:at]
+	}
+	return trimmed, ""
+}
+
+func resolveUsername(root, sessionScope map[string]any, targetUser string) string {
+	return firstNonEmpty(
+		stringValue(sessionScope, "username", "userName", "user", "login", "loginUser"),
+		stringValue(root, "username", "userName", "user", "login", "loginUser",
+			"session.username", "session.userName", "session.user"),
+		targetUser,
+	)
+}
+
+func resolveName(root, sessionScope map[string]any, host string) string {
+	return firstNonEmpty(
+		stringValue(root, "session.label", "session.name", "name", "label", "title", "sessionName"),
+		stringValue(sessionScope, "name", "label", "title", "sessionName"),
+		host,
+	)
+}
+
+func resolveIdentityFile(root, sessionScope map[string]any) string {
+	// WindTerm 实际使用 ssh.identityFilePath.windows 等平台限定键；优先当前 Windows 平台。
+	return firstNonEmpty(
+		stringValue(root, "ssh.identityFilePath.windows", "ssh.identityFilePath",
+			"ssh.identityFilePath.linux", "ssh.identityFilePath.macos",
+			"session.identityfilePath", "identityfilePath", "identityFilePath", "identityFile",
+			"identity_file", "privateKeyPath", "privateKey", "keyPath", "keyFile"),
+		stringValue(sessionScope, "identityfilePath", "identityFilePath", "identityFile",
+			"identity_file", "privateKeyPath", "privateKey", "keyPath", "keyFile"),
+	)
 }
 
 func decodeObject(raw json.RawMessage) (map[string]any, error) {
@@ -214,9 +269,9 @@ func isSkippedType(object map[string]any) bool {
 }
 
 func resolvePort(primary, fallback map[string]any) (int, error) {
-	port := intValue(primary, "port", "portNumber", "portNo", "sshPort")
+	port := intValue(primary, "port", "session.port", "portNumber", "portNo", "sshPort")
 	if port == 0 {
-		port = intValue(fallback, "port", "portNumber", "portNo", "sshPort")
+		port = intValue(fallback, "port", "session.port", "portNumber", "portNo", "sshPort")
 	}
 	if port == 0 {
 		return 22, nil
@@ -230,20 +285,22 @@ func resolvePort(primary, fallback map[string]any) (int, error) {
 // extractAutoLogin 提取加密凭据字段，兼容字符串与常见对象包装。
 func extractAutoLogin(sessionScope, root map[string]any) string {
 	value := firstNonEmpty(
-		stringValue(sessionScope, "autoLogin", "autologin", "auto_login"),
-		stringValue(root, "autoLogin", "autologin", "auto_login"),
+		stringValue(sessionScope, "autoLogin", "session.autoLogin", "autologin", "auto_login"),
+		stringValue(root, "autoLogin", "session.autoLogin", "autologin", "auto_login"),
 	)
 	if value != "" {
 		return value
 	}
 	for _, scope := range []map[string]any{sessionScope, root} {
-		raw, ok := scope["autoLogin"]
-		if !ok {
-			continue
-		}
-		if nested, ok := raw.(map[string]any); ok {
-			if candidate := stringValue(nested, "data", "value", "cipher", "text", "password"); candidate != "" {
-				return candidate
+		for _, key := range []string{"autoLogin", "session.autoLogin"} {
+			raw, ok := scope[key]
+			if !ok {
+				continue
+			}
+			if nested, ok := raw.(map[string]any); ok {
+				if candidate := stringValue(nested, "data", "value", "cipher", "text", "password"); candidate != "" {
+					return candidate
+				}
 			}
 		}
 	}
@@ -252,7 +309,7 @@ func extractAutoLogin(sessionScope, root map[string]any) string {
 
 func resolveGroup(root, sessionScope map[string]any) string {
 	for _, scope := range []map[string]any{root, sessionScope} {
-		group := stringValue(scope, "group", "groupName", "groupPath", "folder", "folderPath", "category")
+		group := stringValue(scope, "session.group", "group", "groupName", "groupPath", "folder", "folderPath", "category")
 		if group == "" {
 			continue
 		}

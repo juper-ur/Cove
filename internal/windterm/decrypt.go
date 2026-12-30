@@ -157,21 +157,50 @@ func parseAutoLoginJSON(data []byte) (username, password string, ok bool) {
 	if nested, ok := raw["autoLogin"].(map[string]any); ok {
 		raw = nested
 	}
-	password = jsonStringField(raw, "password", "pass", "pwd", "secret")
-	username = jsonStringField(raw, "username", "user", "account", "login", "name")
+	// WindTerm 真实明文使用大写 Password、session.user 与 PasswordEnabled，
+	// 这里按键名大小写不敏感匹配，兼容社区样本与不同版本的键名差异。
+	enabled := true
+	for key, value := range raw {
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "password", "pass", "pwd", "secret":
+			if text, isString := value.(string); isString && text != "" && password == "" {
+				password = text
+			}
+		case "username", "user", "account", "login", "name", "session.user":
+			if text, isString := value.(string); isString && text != "" && username == "" {
+				username = text
+			}
+		case "passwordenabled":
+			if flag, valid := boolValue(value); valid {
+				enabled = flag
+			}
+		}
+	}
+	if !enabled {
+		// PasswordEnabled=false 表示用户在 WindTerm 中未启用保存密码，不得回退为自动登录。
+		password = ""
+	}
 	if password == "" && username == "" {
 		return "", "", false
 	}
 	return username, password, true
 }
 
-func jsonStringField(object map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if value, ok := object[key].(string); ok && value != "" {
-			return value
+func boolValue(value any) (bool, bool) {
+	switch typed := value.(type) {
+	case bool:
+		return typed, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(typed)) {
+		case "true", "1", "yes":
+			return true, true
+		case "false", "0", "no":
+			return false, true
 		}
+	case float64:
+		return typed != 0, true
 	}
-	return ""
+	return false, false
 }
 
 func splitNonEmptyLines(text string) []string {

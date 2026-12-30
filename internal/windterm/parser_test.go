@@ -158,3 +158,55 @@ func TestLocateErrors(t *testing.T) {
 		t.Fatalf("error should list tried paths: %v", err)
 	}
 }
+
+func TestParseRealWindTermFlatFormat(t *testing.T) {
+	sample := `[
+		{
+			"session.autoLogin": "cipher-text",
+			"session.group": "k3s",
+			"session.label": "192.168.0.161 k3s内测",
+			"session.port": 22,
+			"session.protocol": "SSH",
+			"session.target": "root@192.168.0.161",
+			"session.uuid": "uuid-1"
+		},
+		{
+			"session.icon": "session::square-firebrick",
+			"session.port": 30052,
+			"session.protocol": "SSH",
+			"session.target": "bxynj-ops@172.16.8.72",
+			"session.uuid": "uuid-2",
+			"ssh.identityFilePath.windows": "E://keys//8.72.key"
+		},
+		{
+			"process.arguments": "/s /k clink",
+			"session.label": "cmd",
+			"session.protocol": "Shell",
+			"session.system": "cmd",
+			"session.target": "C:/Windows/system32/cmd.exe",
+			"session.uuid": "uuid-shell"
+		}
+	]`
+	result, err := ParseSessions([]byte(sample))
+	if err != nil {
+		t.Fatalf("ParseSessions: %v", err)
+	}
+	if len(result.Failures) != 0 {
+		t.Fatalf("failures = %+v", result.Failures)
+	}
+	if len(result.Sessions) != 2 {
+		t.Fatalf("sessions = %d, want 2 (Shell must be skipped)", len(result.Sessions))
+	}
+	first := result.Sessions[0].Session
+	if first.ID != "uuid-1" || first.Name != "192.168.0.161 k3s内测" ||
+		first.Host != "192.168.0.161" || first.Port != 22 || first.Username != "root" ||
+		first.Group != "k3s" || !first.HasAutoLogin {
+		t.Fatalf("unexpected first flat session: %+v", first)
+	}
+	second := result.Sessions[1].Session
+	if second.Host != "172.16.8.72" || second.Port != 30052 || second.Username != "bxynj-ops" ||
+		second.IdentityFile != "E://keys//8.72.key" || second.Name != "172.16.8.72" ||
+		second.HasAutoLogin {
+		t.Fatalf("unexpected second flat session: %+v", second)
+	}
+}

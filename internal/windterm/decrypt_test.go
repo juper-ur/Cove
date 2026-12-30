@@ -104,6 +104,9 @@ func TestParseAutoLoginPlainVariants(t *testing.T) {
 	}{
 		{"json", `{"username":"ops","password":"secret"}`, "ops", "secret"},
 		{"json-short-keys", `{"user":"ops","pwd":"secret"}`, "ops", "secret"},
+		{"windterm-real-format", `{"session.user":"root","Password":"secret","PasswordEnabled":true,"uuidSalt":"x"}`, "root", "secret"},
+		{"windterm-password-disabled", `{"session.user":"root","Password":"secret","PasswordEnabled":false}`, "root", ""},
+		{"windterm-password-enabled-string", `{"session.user":"root","Password":"secret","PasswordEnabled":"true"}`, "root", "secret"},
 		{"single-line-password", "only-pass", "", "only-pass"},
 		{"two-lines", "ops\r\nsecret-line", "ops", "secret-line"},
 		{"key-value", "username=ops\npassword=secret", "ops", "secret"},

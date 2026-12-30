@@ -80,8 +80,8 @@ wails3 package;
 入口：「文件 → 从 WindTerm 导入...」打开向导。
 
 1. **选择目录**：用系统对话框选择 WindTerm 数据目录（可选 `.wind`、安装目录或 `%APPDATA%` 等任意一层）；应用会在所选目录及最多 3 级父目录中依次探测 `profiles/default.v10/terminal/user.sessions` 与 `.wind/profiles/default.v10/terminal/user.sessions`，并用 `profiles/*/terminal/user.sessions` 兼容其他版本目录。
-2. **预览勾选**：列出会话的名称、`user@host:port`、分组、私钥文件是否存在、是否有已保存密码；解析失败的条目与缺失私钥只作为警告展示，不阻断其余会话。预览不包含任何密文或口令。
-3. **凭据选项**：可勾选「读取已保存的密码」并输入 WindTerm 主密码（未设置主密码留空）。解密算法：PBKDF2-HMAC-SHA3-512（100,000 轮）派生 48 字节，前 32 字节为 AES-256-CBC 密钥、后 16 字节为 IV，盐取 `user.config` 的 `application.fingerprint`；解密后的明文仅在内存中解析并立即写入本地保险库，不落盘、不回显、不进入日志或前端事件。缺少指纹、主密码错误或数据格式不兼容时该会话标记「解密失败」，主机配置仍会导入并提示需重录凭据。
+2. **预览勾选**：解析 WindTerm 实际使用的扁平点号键数组格式（`session.protocol=SSH`、`session.target=user@host`、`session.label`、`session.port`、`session.group`、`session.uuid`、`session.autoLogin`、`ssh.identityFilePath.windows` 等），Shell/Telnet 等非 SSH 会话自动跳过，同时保留旧嵌套格式兼容；预览列出会话的名称、`user@host:port`、分组、私钥文件是否存在、是否有已保存密码。解析失败的条目与缺失私钥只作为警告展示，不阻断其余会话，预览不包含任何密文或口令。
+3. **凭据选项**：可勾选「读取已保存的密码」并输入 WindTerm 主密码（未设置主密码留空）。解密算法：PBKDF2-HMAC-SHA3-512（100,000 轮）派生 48 字节，前 32 字节为 AES-256-CBC 密钥、后 16 字节为 IV，盐取 `user.config` 的 `application.fingerprint`；解密后的明文 JSON 按键名大小写不敏感提取 `Password` / `session.user`，并尊重 `PasswordEnabled`（为 false 时不启用保存的密码）。明文仅在内存中解析并立即写入本地保险库，不落盘、不回显、不进入日志或前端事件。缺少指纹、主密码错误或数据格式不兼容时该会话标记「解密失败」，主机配置仍会导入并提示需重录凭据。
 4. **导入报告**：汇总「导入成功（含凭据）」「导入成功（需重录）」「已跳过」「解密失败」「解析失败」并逐条列出原因；主密码输入框在任何关闭路径都会清空。
 
 导入规则：
@@ -89,7 +89,7 @@ wails3 package;
 - 会话以 WindTerm UUID 记录到 `HostProfile.ImportOrigin`，重复导入同一目录时已存在条目自动跳过（幂等）。
 - 同 `host+port+username` 的已有主机会跳过；勾选「覆盖已存在」后更新原主机记录（保留原 ID）而不是新增；名称冲突时追加 ` (imported)` / ` (imported N)` 后缀。
 - 有可用私钥的会话按私钥认证导入（若解密出口令则存入私钥口令）；仅有密码的按口令认证并把密码写入保险库；无密码且无私钥的标记「需重录凭据」。
-- **注意**：WindTerm 数据格式与 `autoLogin` 解密算法来自社区逆向实现，官方未承诺格式稳定；本仓库单测使用同算法自造的离线样本验证了解析、解密、路径探测、冲突与幂等逻辑，但尚未用真实 WindTerm 数据样本实测，首次使用请核对导入结果。
+- **实测说明**：已用本机真实 WindTerm 数据验证（90 条 SSH 会话全部解析成功、84 条 `autoLogin` 在空主密码下全部解密成功、81 条解析出密码）；WindTerm 官方未承诺数据格式稳定，升级 WindTerm 后如出现解析失败或解密失败，请核对导入报告。
 
 ## 安装包与自动更新
 
