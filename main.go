@@ -49,6 +49,10 @@ func (a *appActions) OpenWindow() {
 
 func (a *appActions) ShowMainWindow() {
 	if a.mainWindow != nil {
+		// 从最小化/托盘恢复并置前，供托盘菜单与第二实例唤起复用。
+		if a.mainWindow.IsMinimised() {
+			a.mainWindow.UnMinimise()
+		}
 		a.mainWindow.Show()
 		a.mainWindow.Focus()
 	}
@@ -101,6 +105,15 @@ func main() {
 	app := application.New(application.Options{
 		Name:        "ssh-terminal",
 		Description: "Windows SSH Terminal Client",
+		// 单实例运行：避免多个进程并发写 profiles.json 与 vault.db，
+		// 重复启动时将已有主窗口唤起并退出新进程。
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "ssh-terminal",
+			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
+				actions.ShowMainWindow()
+			},
+			ExitCode: 0,
+		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
