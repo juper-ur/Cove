@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    SSH Terminal 一键构建脚本（Windows）。
+    Cove 一键构建脚本（Windows）。
 
 .DESCRIPTION
     为当前进程补齐 Git POSIX 工具、PowerShell 与 NSIS 的 PATH，然后依次执行：
@@ -138,7 +138,7 @@ if ($Install) {
             if ($installProc.ExitCode -ne 0) {
                 throw "安装失败（退出码 $($installProc.ExitCode)）"
             }
-            $installDir = Join-Path $env:LOCALAPPDATA 'Programs\SSH Terminal'
+            $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Cove'
             $installedExe = Join-Path $installDir 'ssh-terminal.exe'
             if (-not (Test-Path -LiteralPath $installedExe)) {
                 throw "安装完成但未找到已安装程序：$installedExe"

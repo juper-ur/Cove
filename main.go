@@ -37,7 +37,7 @@ func (a *appActions) OpenWindow() {
 		return
 	}
 	a.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "SSH Terminal",
+		Title:            "Cove",
 		Width:            1100,
 		Height:           700,
 		Frameless:        true,
@@ -104,7 +104,7 @@ func main() {
 
 	app := application.New(application.Options{
 		Name:        "ssh-terminal",
-		Description: "Windows SSH Terminal Client",
+		Description: "Cove — 轻量 SSH 与本地终端客户端",
 		// 单实例运行：避免多个进程并发写 profiles.json 与 vault.db，
 		// 重复启动时将已有主窗口唤起并退出新进程。
 		SingleInstance: &application.SingleInstanceOptions{
@@ -136,7 +136,7 @@ func main() {
 	actions.app = app
 
 	mainWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "SSH Terminal",
+		Title:            "Cove",
 		Width:            1280,
 		Height:           800,
 		MinWidth:         800,
@@ -204,7 +204,7 @@ func setupMenu(app *application.App, actions *appActions) {
 func setupTray(app *application.App, actions *appActions) {
 	tray := app.SystemTray.New()
 	tray.SetIcon(trayIcon)
-	tray.SetTooltip("SSH Terminal")
+	tray.SetTooltip("Cove")
 
 	menu := app.NewMenu()
 	menu.Add("显示主窗口").OnClick(func(_ *application.Context) {

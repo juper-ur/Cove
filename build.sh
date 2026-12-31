@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SSH Terminal macOS 一键构建脚本。
+# Cove macOS 一键构建脚本。
 # 自动执行：前端类型检查 -> Go 测试 -> golangci-lint -> wails3 build -> wails3 package（.app），
 # 可选 --dmg 生成磁盘映像。需要 macOS + Xcode Command Line Tools。
 set -euo pipefail

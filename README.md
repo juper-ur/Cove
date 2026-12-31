@@ -1,4 +1,4 @@
-# SSH Terminal（Wails v3 + Go 1.26）
+# Cove（Wails v3 + Go 1.26）
 
 跨平台桌面 SSH 终端客户端（Windows / macOS / Linux，当前在 Windows 上完整验证），Go 后端使用 `golang.org/x/crypto/ssh`，前端使用 `@xterm/xterm` + Vite + TypeScript，通过 Wails v3 服务绑定与类型化事件通信。
 
@@ -55,7 +55,7 @@ wails3 build;
 wails3 package;
 ```
 
-产物位于 `bin/ssh-terminal.exe`（构建中间产物）与 `bin/ssh-terminal-amd64-installer.exe`（NSIS 安装包，内含 WebView2 bootstrapper）。安装包默认按当前用户安装到 `%LOCALAPPDATA%\Programs\SSH Terminal`，不触发 UAC，便于自动更新直接替换文件；如需机器级安装可执行 `wails3 package INSTALL_SCOPE=machine;`（更新时需要管理员权限）。
+产物位于 `bin/ssh-terminal.exe`（构建中间产物）与 `bin/ssh-terminal-amd64-installer.exe`（NSIS 安装包，内含 WebView2 bootstrapper）。安装包默认按当前用户安装到 `%LOCALAPPDATA%\Programs\Cove`，不触发 UAC，便于自动更新直接替换文件；如需机器级安装可执行 `wails3 package INSTALL_SCOPE=machine;`（更新时需要管理员权限）。
 
 ## 一键构建脚本
 
@@ -101,6 +101,7 @@ macOS 使用同目录的 `build.sh`（需要 macOS + Xcode Command Line Tools，
 
 - 顶部菜单栏集中所有菜单：「文件」（新建连接 / 本地终端 / 从 WindTerm 导入 / 设置 / 隐藏到托盘 / 退出）、「会话」（断开当前会话 / 断开全部会话）、「视图」（收起或展开侧栏 / 恢复默认侧栏宽度）、「终端主题」（8 套配色预设）、「帮助」（检查更新 / 操作说明 / 关于）。标签栏左侧 `☰` 右侧提供 `+` 按钮，可快速新建 SSH 连接或打开本地终端（WindTerm 导入保留在「文件」菜单）。窗口采用无边框外观，右侧提供最小化 / 最大化 / 关闭按钮；为避免 WebView2 拖动卡顿，窗口拖拽与边缘缩放均已禁用（左上角不会再出现双向箭头光标），标题栏空白区域仍可双击切换最大化。
 - 单实例运行：重复启动应用时，新进程会把已运行的主窗口从托盘或最小化状态恢复并置前，然后自动退出，避免多个进程同时读写主机配置与凭据保险库。
+- 连接过程展示在标签页：点击连接或双击主机立即新开标签页，显示「正在检查主机密钥 / 正在连接」；成功后原地变为终端，失败后保留失败标签页展示原因，并提供「重试」「编辑主机」「关闭」按钮；同一主机已有连接中或已连接的标签页时直接切换，不重复连接。
 - 「设置」弹窗可调整终端字号（10–24）、回滚缓冲区行数（1000–50000）与光标闪烁，保存后对当前已打开的终端立即生效并保存在本机 localStorage。
 - 终端主题：午夜蓝（默认）、One Dark、Dracula、Nord、Gruvbox、Solarized Dark、Tokyo Night、Monokai；切换时同步作用于所有已打开终端与界面配色（菜单、侧栏、弹窗），选择结果保存在 localStorage，重启后保持。
 - 左侧「已保存主机」：支持按文件夹分类（在连接弹窗「文件夹」填 `生产/Web` 这样的路径即可创建多级目录，**文件夹默认收起**、点击展开/收起，搜索时自动展开匹配项）、关键词搜索（名称/地址/用户名/分组）；主机项显示认证方式徽标，双击连接、右键弹出操作菜单（连接/编辑/删除）、单击不触发编辑，删除前弹确认框。

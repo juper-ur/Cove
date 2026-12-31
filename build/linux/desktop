@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
-Name=SSH Terminal
-Comment=Windows SSH Terminal Client
+Name=Cove
+Comment=Cove — 轻量 SSH 与本地终端客户端
 # The Exec line includes %u to pass the URL to the application
 Exec=/usr/local/bin/ssh-terminal %u
 Terminal=false

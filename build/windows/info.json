@@ -5,10 +5,10 @@
 	"info": {
 		"0409": {
 			"ProductVersion": "0.2.0",
-			"CompanyName": "SSH Terminal",
-			"FileDescription": "Windows SSH Terminal Client",
-			"LegalCopyright": "(c) 2026, SSH Terminal",
-			"ProductName": "SSH Terminal",
+			"CompanyName": "Cove",
+			"FileDescription": "Cove — 轻量 SSH 与本地终端客户端",
+			"LegalCopyright": "(c) 2026, Cove",
+			"ProductName": "Cove",
 			"Comments": "Built with Wails v3"
 		}
 	}

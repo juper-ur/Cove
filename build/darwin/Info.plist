@@ -11,9 +11,9 @@
 		<key>CFBundleIconName</key>
 		<string>appicon</string>
 		<key>CFBundleIdentifier</key>
-		<string>com.example.sshterminal</string>
+		<string>io.github.juper-ur.cove</string>
 		<key>CFBundleName</key>
-		<string>SSH Terminal</string>
+		<string>Cove</string>
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
 		<key>CFBundleShortVersionString</key>
@@ -25,6 +25,6 @@
 		<key>NSHighResolutionCapable</key>
 		<string>true</string>
 		<key>NSHumanReadableCopyright</key>
-		<string>(c) 2026, SSH Terminal</string>
+		<string>(c) 2026, Cove</string>
 	</dict>
 </plist>

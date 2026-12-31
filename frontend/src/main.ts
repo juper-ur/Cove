@@ -15,6 +15,7 @@ import * as WindowService from "../bindings/ssh-terminal/internal/service/window
 import {
     AuthMethod,
     SessionKind,
+    SessionState,
     UpdateStage,
     type HostKeyInfo,
     type HostProfile,
@@ -29,12 +30,21 @@ import {
 } from "../bindings/ssh-terminal/internal/domain/models.js";
 import * as EventNames from "../bindings/events/index.js";
 
+type SessionPhase = "connecting" | "active" | "failed";
+
 interface SessionView {
     info: SessionInfo;
-    term: Terminal;
-    fit: FitAddon;
+    // 标签页所处阶段：连接中 / 已连接（可交互终端）/ 连接失败。
+    phase: SessionPhase;
     pane: HTMLDivElement;
     tab: HTMLButtonElement;
+    tabName: HTMLSpanElement;
+    tabClose: HTMLSpanElement;
+    // 连接中与连接失败时显示的状态面板，升级为终端后移除。
+    statePanel: HTMLDivElement | null;
+    term?: Terminal;
+    fit?: FitAddon;
+    resizeObserver?: ResizeObserver;
     decoder: TextDecoder;
     sentry?: Zmodem.Sentry;
     // 远端 rz 发来的是 ZRINIT，zmodem.js 的 Sentry 只识别 ZRQINIT，需自行扫描。
@@ -46,6 +56,18 @@ interface SessionView {
     // 终端输入状态机：用于跳过方向键等转义序列，并识别 bracketed paste 起止标记。
     inputState: "none" | "esc" | "csi" | "ss3" | "paste" | "pasteEsc" | "pasteCsi";
     csiParams: string;
+    // 用户在连接完成前关闭了标签页：后续后台事件到达时据此清理，不再弹出界面。
+    cancelled?: boolean;
+    // 发起连接时使用的主机配置，用于失败标签页的「重试」与「编辑主机」。
+    profile?: HostProfile;
+}
+
+// 正在等待后端分配会话 ID 的连接尝试，用于把前端占位标签页与后端事件绑定起来。
+interface AwaitingAttempt {
+    view: SessionView;
+    profile: HostProfile;
+    savedID: string | null;
+    bound: boolean;
 }
 
 interface GroupNode {
@@ -283,7 +305,9 @@ function applyTheme(id: string, persist: boolean): void {
     }
     // 已打开的终端同步切换配色；xterm.js 重新赋值 options.theme 会立即重绘。
     for (const view of views.values()) {
-        view.term.options.theme = preset.terminal;
+        if (view.term) {
+            view.term.options.theme = preset.terminal;
+        }
     }
     if (persist) {
         localStorage.setItem(THEME_STORAGE_KEY, preset.id);
@@ -292,6 +316,11 @@ function applyTheme(id: string, persist: boolean): void {
 }
 
 const views = new Map<string, SessionView>();
+const awaitingAttempts: AwaitingAttempt[] = [];
+// 后端已建立但前端在连接中关闭的会话 ID，收到 active 事件时立即断开清理。
+const dismissedSessions = new Set<string>();
+const PENDING_SESSION_PREFIX = "pending:";
+let pendingSessionSeq = 0;
 let activeID: string | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 // 编辑已有主机时保留其 ID，避免保存时新建重复记录；
@@ -578,12 +607,15 @@ function saveTerminalSettings(): void {
         // localStorage 不可用时设置仅在本次会话生效。
     }
     for (const view of views.values()) {
+        if (!view.term) {
+            continue;
+        }
         view.term.options.fontSize = terminalSettings.fontSize;
         view.term.options.cursorBlink = terminalSettings.cursorBlink;
         view.term.options.scrollback = terminalSettings.scrollback;
     }
     const activeView = activeID ? views.get(activeID) : undefined;
-    if (activeView) {
+    if (activeView?.term && activeView.fit) {
         activeView.fit.fit();
         void ConnectionService.Resize(activeView.info.id, activeView.term.cols, activeView.term.rows).catch(() => undefined);
         statusSize.textContent = `${activeView.term.cols} × ${activeView.term.rows}`;
@@ -683,9 +715,14 @@ function activateSession(id: string): void {
         view.pane.classList.toggle("active", active);
         view.tab.classList.toggle("active", active);
         if (active) {
-            view.fit.fit();
-            void ConnectionService.Resize(key, view.term.cols, view.term.rows);
-            statusConn.textContent = formatConnection(view.info);
+            if (view.term && view.fit) {
+                view.fit.fit();
+                void ConnectionService.Resize(key, view.term.cols, view.term.rows).catch(() => undefined);
+                statusSize.textContent = `${view.term.cols} × ${view.term.rows}`;
+            } else {
+                statusSize.textContent = "";
+            }
+            statusConn.textContent = view.phase === "connecting" ? "" : formatConnection(view.info);
         }
     }
     emptyState.classList.add("hidden");
@@ -696,7 +733,8 @@ function removeSession(id: string): void {
     if (!view) {
         return;
     }
-    view.term.dispose();
+    view.resizeObserver?.disconnect();
+    view.term?.dispose();
     view.pane.remove();
     view.tab.remove();
     views.delete(id);
@@ -711,6 +749,106 @@ function removeSession(id: string): void {
             statusSize.textContent = "";
             statusConn.textContent = "";
         }
+    }
+}
+
+// 关闭标签页：已连接的会话通知后端断开；连接中或失败的标签页直接移除。
+function closeSessionTab(view: SessionView): void {
+    const id = view.info.id;
+    if (view.phase === "active") {
+        void ConnectionService.Disconnect(id).catch((err: unknown) => {
+            showToast(formatError(err));
+            removeSession(id);
+        });
+        return;
+    }
+    if (view.phase === "connecting") {
+        view.cancelled = true;
+        if (!id.startsWith(PENDING_SESSION_PREFIX)) {
+            // 后端已分配会话 ID 但还在握手：收到 active 事件时自动断开。
+            dismissedSessions.add(id);
+        }
+        setStatus("已取消连接");
+    }
+    removeSession(id);
+}
+
+function findViewByProfile(profileID: string, phases: SessionPhase[]): SessionView | undefined {
+    if (!profileID) {
+        return undefined;
+    }
+    for (const view of views.values()) {
+        if (view.info.kind === SessionKind.SessionKindSSH
+            && view.info.profileId === profileID
+            && phases.includes(view.phase)) {
+            return view;
+        }
+    }
+    return undefined;
+}
+
+// 根据视图信息还原主机配置，供失败标签页的「重试」「编辑主机」使用。
+function resolveViewProfile(view: SessionView): HostProfile | undefined {
+    if (view.info.profileId) {
+        const saved = profilesCache.find((item) => item.id === view.info.profileId);
+        if (saved) {
+            return saved;
+        }
+    }
+    if (view.profile) {
+        return view.profile;
+    }
+    if (!view.info.host) {
+        return undefined;
+    }
+    return {
+        id: view.info.profileId ?? "",
+        name: view.info.name,
+        group: "",
+        host: view.info.host,
+        port: view.info.port || 22,
+        username: view.info.username ?? "",
+        authMethod: AuthMethod.AuthPassword,
+        keyPath: "",
+    };
+}
+
+function retryView(view: SessionView): void {
+    const profile = resolveViewProfile(view);
+    const id = view.info.id;
+    if (view.phase === "connecting") {
+        view.cancelled = true;
+        if (!id.startsWith(PENDING_SESSION_PREFIX)) {
+            dismissedSessions.add(id);
+        }
+    }
+    removeSession(id);
+    if (!profile) {
+        openModal();
+        return;
+    }
+    const saved = profile.id ? profilesCache.find((item) => item.id === profile.id) : undefined;
+    if (saved) {
+        void connectSavedProfile(saved);
+        return;
+    }
+    // 未保存的快速连接不驻留口令，重试时让用户重新填写。
+    openHostModal(profile, true, true);
+}
+
+function editViewProfile(view: SessionView): void {
+    const profile = resolveViewProfile(view);
+    closeSessionTab(view);
+    if (!profile) {
+        openModal();
+        return;
+    }
+    openHostModal(profile, false, false);
+}
+
+function disconnectAllSessions(): void {
+    for (const view of [...views.values()]) {
+        closeSessionTab(view);
     }
 }
 
@@ -1094,7 +1232,77 @@ async function handleZmodemOffer(offer: Zmodem.Offer, name: string, size: number
     }
 }
 
-function createSessionView(info: SessionInfo): SessionView {
+function buildViewShell(
+    info: SessionInfo,
+    phase: SessionPhase,
+    profile?: HostProfile,
+): SessionView {
+    const pane = document.createElement("div");
+    pane.className = "terminal-pane";
+    let statePanel: HTMLDivElement | null = null;
+    if (phase !== "active") {
+        pane.classList.add("session-pending");
+        statePanel = document.createElement("div");
+        statePanel.className = "session-state";
+        const spinner = document.createElement("span");
+        spinner.className = "session-spinner";
+        const title = document.createElement("div");
+        title.className = "session-state-title";
+        title.textContent = phase === "connecting" ? "正在连接" : "连接失败";
+        const detail = document.createElement("div");
+        detail.className = "session-state-detail";
+        detail.textContent = formatConnection(info);
+        const actions = document.createElement("div");
+        actions.className = "session-state-actions";
+        statePanel.append(spinner, title, detail, actions);
+        pane.appendChild(statePanel);
+    }
+
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "tab";
+    tab.title = formatConnection(info);
+    const tabName = document.createElement("span");
+    tabName.className = "tab-name";
+    tabName.textContent = info.name;
+    const tabClose = document.createElement("span");
+    tabClose.className = "tab-close";
+    tabClose.textContent = "×";
+    tabClose.title = "关闭标签页";
+    tab.append(tabName, tabClose);
+
+    terminalHost.appendChild(pane);
+    tabBar.appendChild(tab);
+
+    const view: SessionView = {
+        info,
+        phase,
+        pane,
+        tab,
+        tabName,
+        tabClose,
+        statePanel,
+        decoder: new TextDecoder("utf-8"),
+        scanTail: new Uint8Array(0),
+        commandLine: "",
+        inputState: "none",
+        csiParams: "",
+        profile,
+    };
+    tab.addEventListener("click", () => activateSession(view.info.id));
+    tabClose.addEventListener("click", (event) => {
+        event.stopPropagation();
+        closeSessionTab(view);
+    });
+    return view;
+}
+
+// 会话就绪后在标签页内创建 xterm 终端并接入输入输出。
+function mountTerminal(view: SessionView): void {
+    const info = view.info;
+    view.statePanel?.remove();
+    view.statePanel = null;
+    view.pane.classList.remove("session-pending");
     const term = new Terminal({
         cursorBlink: terminalSettings.cursorBlink,
         fontFamily: "Cascadia Mono, Consolas, 'Courier New', monospace",
@@ -1106,79 +1314,191 @@ function createSessionView(info: SessionInfo): SessionView {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon());
-
-    const pane = document.createElement("div");
-    pane.className = "terminal-pane";
-    terminalHost.appendChild(pane);
-    term.open(pane);
+    view.term = term;
+    view.fit = fit;
+    term.open(view.pane);
     fit.fit();
 
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.className = "tab";
-    tab.title = formatConnection(info);
-    const name = document.createElement("span");
-    name.className = "tab-name";
-    name.textContent = info.name;
-    const close = document.createElement("span");
-    close.className = "tab-close";
-    close.textContent = "×";
-    close.title = "断开会话";
-    tab.append(name, close);
-    tab.addEventListener("click", () => activateSession(info.id));
-    close.addEventListener("click", (event) => {
-        event.stopPropagation();
-        void ConnectionService.Disconnect(info.id).catch((err: unknown) => showToast(formatError(err)));
-    });
-    tabBar.appendChild(tab);
-
-    const view: SessionView = {
-        info,
-        term,
-        fit,
-        pane,
-        tab,
-        decoder: new TextDecoder("utf-8"),
-        scanTail: new Uint8Array(0),
-        commandLine: "",
-        inputState: "none",
-        csiParams: "",
-    };
     // 输入经 Wails 绑定转发到 Go 侧 PTY；输出由 terminal:output 事件驱动。
     term.onData((data) => {
         trackCommandInput(view, data);
-        void ConnectionService.SendInput(info.id, data).catch((err: unknown) => showToast(formatError(err)));
+        void ConnectionService.SendInput(view.info.id, data).catch((err: unknown) => showToast(formatError(err)));
     });
     // 所有终端输出先经过 Sentry：普通文本交给 xterm，ZMODEM 启动序列触发文件传输。
     view.sentry = new Zmodem.Sentry({
         to_terminal: (octets) => {
-            view.term.write(view.decoder.decode(new Uint8Array(octets), { stream: true }));
+            view.term?.write(view.decoder.decode(new Uint8Array(octets), { stream: true }));
         },
         sender: (octets) => {
-            queueBinaryInput(info.id, octets);
+            queueBinaryInput(view.info.id, octets);
         },
         on_detect: (detection) => {
             handleZmodemDetect(view, detection);
         },
         on_retract: () => undefined,
     });
-    views.set(info.id, view);
-    activateSession(info.id);
 
     // 窗口尺寸变化时节流同步远端 PTY，避免 resize 风暴。
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-            fit.fit();
-            void ConnectionService.Resize(info.id, term.cols, term.rows).catch(() => undefined);
-            statusSize.textContent = `${term.cols} × ${term.rows}`;
+            if (!view.term || !view.fit) {
+                return;
+            }
+            view.fit.fit();
+            void ConnectionService.Resize(view.info.id, view.term.cols, view.term.rows).catch(() => undefined);
+            if (activeID === view.info.id) {
+                statusSize.textContent = `${view.term.cols} × ${view.term.rows}`;
+            }
         }, 120);
     });
     observer.observe(terminalHost);
+    view.resizeObserver = observer;
 
-    term.focus();
+    if (activeID === info.id) {
+        fit.fit();
+        void ConnectionService.Resize(info.id, term.cols, term.rows).catch(() => undefined);
+        statusSize.textContent = `${term.cols} × ${term.rows}`;
+        term.focus();
+    }
+}
+
+// 占位标签页收到后端 active 状态后就地升级为可交互终端。
+function upgradeViewToTerminal(view: SessionView, info: SessionInfo): void {
+    view.phase = "active";
+    view.info = info;
+    view.tab.classList.remove("connecting", "failed");
+    view.tab.title = formatConnection(info);
+    view.tabName.textContent = info.name;
+    view.tabClose.title = "断开会话";
+    mountTerminal(view);
+    if (activeID === info.id) {
+        statusConn.textContent = formatConnection(info);
+    }
+}
+
+function createSessionView(info: SessionInfo): SessionView {
+    const view = buildViewShell(info, "active");
+    views.set(info.id, view);
+    activateSession(info.id);
+    upgradeViewToTerminal(view, info);
     return view;
+}
+
+// 点击连接后立即创建的占位标签页，界面先展示连接进度，成功后再创建终端。
+function createPendingView(profile: HostProfile): SessionView {
+    const info: SessionInfo = {
+        id: `${PENDING_SESSION_PREFIX}${++pendingSessionSeq}`,
+        profileId: profile.id,
+        kind: SessionKind.SessionKindSSH,
+        name: profile.name || profile.host,
+        host: profile.host,
+        port: profile.port,
+        username: profile.username,
+        state: SessionState.StateConnecting,
+        cols: 0,
+        rows: 0,
+    };
+    const view = buildViewShell(info, "connecting", profile);
+    view.tab.classList.add("connecting");
+    views.set(info.id, view);
+    activateSession(info.id);
+    return view;
+}
+
+function updateConnectingView(view: SessionView, message: string): void {
+    if (view.phase === "connecting") {
+        const detail = view.statePanel?.querySelector<HTMLDivElement>(".session-state-detail");
+        if (detail) {
+            detail.textContent = message;
+        }
+    }
+    setStatus(message);
+}
+
+function markViewFailed(view: SessionView, message: string): void {
+    view.phase = "failed";
+    view.info.state = SessionState.StateFailed;
+    view.info.message = message;
+    view.tab.classList.remove("connecting");
+    view.tab.classList.add("failed");
+    view.tab.title = message;
+    view.tabClose.title = "关闭标签页";
+    const panel = view.statePanel;
+    if (panel) {
+        panel.classList.add("failed");
+        panel.querySelector(".session-spinner")?.remove();
+        const title = panel.querySelector<HTMLDivElement>(".session-state-title");
+        if (title) {
+            title.textContent = "连接失败";
+        }
+        const detail = panel.querySelector<HTMLDivElement>(".session-state-detail");
+        if (detail) {
+            detail.textContent = message;
+        }
+        const actions = panel.querySelector<HTMLDivElement>(".session-state-actions");
+        if (actions) {
+            actions.replaceChildren();
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "btn btn-primary";
+            retry.textContent = "重试";
+            retry.addEventListener("click", () => retryView(view));
+            const edit = document.createElement("button");
+            edit.type = "button";
+            edit.className = "btn";
+            edit.textContent = "编辑主机";
+            edit.addEventListener("click", () => editViewProfile(view));
+            const close = document.createElement("button");
+            close.type = "button";
+            close.className = "btn";
+            close.textContent = "关闭";
+            close.addEventListener("click", () => closeSessionTab(view));
+            actions.append(retry, edit, close);
+        }
+    }
+    if (activeID === view.info.id) {
+        statusConn.textContent = formatConnection(view.info);
+        statusSize.textContent = "";
+    }
+}
+
+// 后端事件到达时，把前端占位标签页绑定到真实会话 ID。
+function bindViewToSession(attempt: AwaitingAttempt, info: SessionInfo): void {
+    const view = attempt.view;
+    const oldID = view.info.id;
+    const merged: SessionInfo = { ...view.info, ...info };
+    if (oldID !== info.id) {
+        views.delete(oldID);
+        views.set(info.id, view);
+        if (activeID === oldID) {
+            activeID = info.id;
+        }
+    }
+    view.info = merged;
+    attempt.bound = true;
+    view.tab.title = formatConnection(merged);
+    if (merged.name) {
+        view.tabName.textContent = merged.name;
+    }
+    if (activeID === info.id) {
+        statusConn.textContent = view.phase === "connecting" ? "" : formatConnection(merged);
+    }
+}
+
+function findMatchingAttempt(info: SessionInfo): AwaitingAttempt | undefined {
+    if (info.kind !== SessionKind.SessionKindSSH) {
+        return undefined;
+    }
+    return awaitingAttempts.find((attempt) => {
+        if (attempt.savedID && info.profileId) {
+            return attempt.savedID === info.profileId;
+        }
+        return info.host === attempt.profile.host
+            && info.port === attempt.profile.port
+            && info.username === attempt.profile.username;
+    });
 }
 
 function openHostModal(profile: HostProfile, focusCredential = false, skipSave = false): void {
@@ -1284,6 +1604,18 @@ function isCredentialError(message: string): boolean {
 }
 
 async function connectSavedProfile(profile: HostProfile): Promise<void> {
+    // 同一主机已有连接中或已连接的标签页时直接切换过去，避免重复发起连接。
+    const existing = findViewByProfile(profile.id, ["connecting", "active"]);
+    if (existing) {
+        activateSession(existing.info.id);
+        return;
+    }
+    // 之前失败的标签页在重试时先清理，避免同一主机堆叠多个失败标签页。
+    for (const [id, view] of [...views]) {
+        if (view.phase === "failed" && view.info.profileId === profile.id) {
+            removeSession(id);
+        }
+    }
     let hasStored = false;
     try {
         hasStored = await ConnectionService.HasCredentials(profile.id);
@@ -1296,16 +1628,10 @@ async function connectSavedProfile(profile: HostProfile): Promise<void> {
         openHostModal(profile, true, true);
         return;
     }
-    try {
-        // Go 侧在参数为空时自动从加密凭据存储读取口令。
-        await performConnect(profile, profile.id, "", "");
-    } catch (err) {
-        const message = formatError(err);
-        showToast(message);
-        setStatus(`连接失败：${message}`);
-        if (isCredentialError(message)) {
-            openHostModal(profile, true, true);
-        }
+    // Go 侧在参数为空时自动从加密凭据存储读取口令。
+    const outcome = await performConnect(profile, profile.id, "", "");
+    if (outcome.status === "failed" && isCredentialError(outcome.message)) {
+        openHostModal(profile, true, true);
     }
 }
 
@@ -1566,39 +1892,96 @@ function confirmHostKey(info: HostKeyInfo): Promise<boolean> {
     });
 }
 
+type ConnectOutcome =
+    | { status: "connected"; info: SessionInfo }
+    | { status: "failed"; message: string }
+    | { status: "cancelled" };
+
 async function performConnect(
     profile: HostProfile,
     savedID: string | null,
     password: string,
     passphrase: string,
-): Promise<boolean> {
-    setStatus(`正在检查 ${profile.host}:${profile.port} 的主机密钥 ...`);
-    const keyInfo = savedID
-        ? await ConnectionService.InspectHostKey(savedID)
-        : await ConnectionService.InspectHostKeyQuick(profile);
-    if (keyInfo.changed) {
-        showToast("远端主机密钥已变更，已拒绝连接，请人工核对 known_hosts");
-        setStatus("主机密钥变更，已拒绝连接");
-        return false;
-    }
-    if (!keyInfo.known) {
-        const accepted = await confirmHostKey(keyInfo);
-        if (!accepted) {
-            setStatus("已取消连接");
-            return false;
+): Promise<ConnectOutcome> {
+    // 点击连接后立即新建占位标签页，连接进度与失败原因都在标签页内展示。
+    const view = createPendingView(profile);
+    updateConnectingView(view, `正在检查 ${profile.host}:${profile.port} 的主机密钥 ...`);
+    try {
+        const keyInfo = savedID
+            ? await ConnectionService.InspectHostKey(savedID)
+            : await ConnectionService.InspectHostKeyQuick(profile);
+        if (view.cancelled) {
+            return { status: "cancelled" };
         }
-        if (savedID) {
-            await ConnectionService.TrustHostKey(savedID);
-        } else {
-            await ConnectionService.TrustHostKeyQuick(profile);
+        if (keyInfo.changed) {
+            const message = "远端主机密钥已变更，已拒绝连接，请人工核对 known_hosts";
+            markViewFailed(view, message);
+            setStatus(`连接失败：${message}`);
+            return { status: "failed", message };
         }
+        if (!keyInfo.known) {
+            const accepted = await confirmHostKey(keyInfo);
+            if (view.cancelled) {
+                return { status: "cancelled" };
+            }
+            if (!accepted) {
+                removeSession(view.info.id);
+                setStatus("已取消连接");
+                return { status: "cancelled" };
+            }
+            if (savedID) {
+                await ConnectionService.TrustHostKey(savedID);
+            } else {
+                await ConnectionService.TrustHostKeyQuick(profile);
+            }
+            if (view.cancelled) {
+                return { status: "cancelled" };
+            }
+        }
+        updateConnectingView(view, `正在连接 ${profile.username}@${profile.host}:${profile.port} ...`);
+        const attempt: AwaitingAttempt = { view, profile, savedID, bound: false };
+        awaitingAttempts.push(attempt);
+        try {
+            const info = savedID
+                ? await ConnectionService.Connect(savedID, password, passphrase)
+                : await ConnectionService.ConnectQuick(profile, password, passphrase);
+            if (view.cancelled) {
+                // 标签页在握手期间被关闭：立即清理后端已建立的会话。
+                dismissedSessions.add(info.id);
+                void ConnectionService.Disconnect(info.id)
+                    .catch(() => undefined)
+                    .finally(() => {
+                        dismissedSessions.delete(info.id);
+                    });
+                return { status: "cancelled" };
+            }
+            // 事件可能晚于绑定到达，这里主动完成关联与终端挂载。
+            if (!attempt.bound) {
+                bindViewToSession(attempt, info);
+            }
+            if (view.phase !== "active") {
+                upgradeViewToTerminal(view, info);
+                setStatus(`会话 ${info.name} 已连接`);
+            }
+            return { status: "connected", info };
+        } finally {
+            const index = awaitingAttempts.indexOf(attempt);
+            if (index >= 0) {
+                awaitingAttempts.splice(index, 1);
+            }
+        }
+    } catch (err) {
+        const message = formatError(err);
+        if (view.cancelled) {
+            return { status: "cancelled" };
+        }
+        // 后端 failed 事件可能已经标记过失败；这里兜底处理主机密钥检查等前置阶段错误。
+        if (views.has(view.info.id) && view.phase !== "failed") {
+            markViewFailed(view, message);
+        }
+        setStatus(`连接失败：${message}`);
+        return { status: "failed", message };
     }
-    setStatus(`正在连接 ${profile.username}@${profile.host}:${profile.port} ...`);
-    const info = savedID
-        ? await ConnectionService.Connect(savedID, password, passphrase)
-        : await ConnectionService.ConnectQuick(profile, password, passphrase);
-    setStatus(`会话 ${info.name} 已连接`);
-    return true;
 }
 
 form.addEventListener("submit", async (event) => {
@@ -1606,26 +1989,34 @@ form.addEventListener("submit", async (event) => {
     const profile = buildProfile();
     const password = fPassword.value;
     const passphrase = fPassphrase.value;
+    let savedID: string | null = null;
     try {
         const saved = !skipSaveOnConnect && fSave.checked ? await ProfileService.Save(profile) : null;
         if (saved) {
             await refreshHosts();
             setStatus(`已保存主机 ${saved.name || saved.host}，正在发起连接 ...`);
         }
-        const savedID = saved ? saved.id : (skipSaveOnConnect ? editingID || null : null);
-        const connected = await performConnect(profile, savedID, password, passphrase);
-        if (connected && savedID) {
-            await persistCredential(savedID, password, passphrase);
+        savedID = saved ? saved.id : (skipSaveOnConnect ? editingID || null : null);
+        if (savedID) {
+            profile.id = savedID;
         }
-        // 口令材料用后立即清空，避免驻留 DOM。
-        fPassword.value = "";
-        fPassphrase.value = "";
-        closeModal();
     } catch (err) {
+        // 保存主机等前置步骤失败时保留弹窗，方便修改后重试。
         showToast(formatError(err));
-        setStatus(`连接失败：${formatError(err)}`);
-        // 信任弹窗确认后连接失败时重新打开表单，方便修正口令或主机参数。
-        modal.classList.remove("hidden");
+        setStatus(`保存主机失败：${formatError(err)}`);
+        return;
+    }
+    // 关闭配置弹窗，连接进度与结果改在新建的标签页中展示。
+    closeModal();
+    const outcome = await performConnect(profile, savedID, password, passphrase);
+    if (outcome.status === "connected" && savedID) {
+        await persistCredential(savedID, password, passphrase);
+    }
+    // 口令材料用后立即清空，避免驻留 DOM。
+    fPassword.value = "";
+    fPassphrase.value = "";
+    if (outcome.status === "failed" && isCredentialError(outcome.message)) {
+        openHostModal(profile, true, true);
     }
 });
 
@@ -1685,7 +2076,7 @@ window.addEventListener("blur", () => {
 Events.On(EventNames.TerminalOutput, (event) => {
     const output = event.data as TerminalOutput;
     const view = views.get(output.sessionId);
-    if (!view) {
+    if (!view?.term) {
         return;
     }
     // 后端以 base64 传输原始字节，先还原为 Uint8Array 再统一分流，
@@ -1695,7 +2086,87 @@ Events.On(EventNames.TerminalOutput, (event) => {
 
 Events.On(EventNames.SessionState, (event) => {
     const info = event.data as SessionInfo;
+    // 连接中标签页已被用户关闭：若后端仍连接成功，立即断开清理。
+    if (dismissedSessions.has(info.id)) {
+        if (info.state === "active") {
+            void ConnectionService.Disconnect(info.id)
+                .catch(() => undefined)
+                .finally(() => {
+                    dismissedSessions.delete(info.id);
+                });
+            return;
+        }
+        if (info.state === "failed" || info.state === "disconnected") {
+            dismissedSessions.delete(info.id);
+        }
+        return;
+    }
+    const existing = views.get(info.id);
+    if (existing) {
+        if (info.state === "active") {
+            if (existing.phase !== "active") {
+                upgradeViewToTerminal(existing, info);
+            } else {
+                existing.info = info;
+            }
+            setStatus(info.kind === SessionKind.SessionKindLocal
+                ? `本地终端 ${info.name} 已打开`
+                : `会话 ${info.name} 已连接`);
+            return;
+        }
+        if (info.state === "failed") {
+            markViewFailed(existing, info.message ?? "连接失败");
+            setStatus(`连接失败：${info.message ?? "连接失败"}`);
+            return;
+        }
+        if (info.state === "disconnected") {
+            showToast(`${info.name} 已断开`);
+            removeSession(info.id);
+            return;
+        }
+        setStatus(`会话 ${info.name} ${info.state}`);
+        return;
+    }
+    // 尚无视图：尝试关联到前端发起连接时创建的占位标签页。
+    if (info.state === "connecting" || info.state === "active" || info.state === "failed") {
+        const attempt = findMatchingAttempt(info);
+        if (attempt) {
+            if (info.state === "connecting") {
+                if (!attempt.view.cancelled) {
+                    bindViewToSession(attempt, info);
+                }
+                return;
+            }
+            if (info.state === "active") {
+                if (attempt.view.cancelled) {
+                    void ConnectionService.Disconnect(info.id).catch(() => undefined);
+                    return;
+                }
+                if (!attempt.bound) {
+                    bindViewToSession(attempt, info);
+                }
+                if (attempt.view.phase !== "active") {
+                    upgradeViewToTerminal(attempt.view, info);
+                    setStatus(info.kind === SessionKind.SessionKindLocal
+                        ? `本地终端 ${info.name} 已打开`
+                        : `会话 ${info.name} 已连接`);
+                }
+                return;
+            }
+            // failed
+            if (attempt.view.cancelled) {
+                return;
+            }
+            if (!attempt.bound) {
+                bindViewToSession(attempt, info);
+            }
+            markViewFailed(attempt.view, info.message ?? "连接失败");
+            setStatus(`连接失败：${info.message ?? "连接失败"}`);
+            return;
+        }
+    }
     if (info.state === "active") {
+        // 本地终端、或非当前窗口发起的连接没有占位标签页，直接创建终端视图。
         if (!views.has(info.id)) {
             createSessionView(info);
         }
@@ -1706,13 +2177,11 @@ Events.On(EventNames.SessionState, (event) => {
     }
     if (info.state === "failed") {
         showToast(`${info.name}: ${info.message ?? "连接失败"}`);
-        removeSession(info.id);
         setStatus("连接失败");
         return;
     }
     if (info.state === "disconnected") {
         showToast(`${info.name} 已断开`);
-        removeSession(info.id);
         return;
     }
     setStatus(`会话 ${info.name} ${info.state}`);
@@ -2363,6 +2832,15 @@ function disconnectActiveSession(): void {
     if (activeID === null) {
         return;
     }
+    const view = views.get(activeID);
+    if (!view) {
+        return;
+    }
+    // 失败或连接中的标签页没有可断开的活跃会话，直接关闭标签页。
+    if (view.phase !== "active") {
+        closeSessionTab(view);
+        return;
+    }
     void ConnectionService.Disconnect(activeID).catch((err: unknown) => showToast(formatError(err)));
 }
 
@@ -2374,7 +2852,7 @@ async function showAboutDialog(): Promise<void> {
         version = "";
     }
     const versionText = version === "" ? "" : ` ${version}`;
-    showToast(`SSH Terminal${versionText} · Windows SSH 客户端 · Wails v3`);
+    showToast(`Cove${versionText} · 轻量 SSH 与本地终端客户端 · Wails v3`);
 }
 
 const MENU_DEFINITIONS: MenuDefinition[] = [
@@ -2409,9 +2887,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
             {
                 label: "断开全部会话",
                 disabled: views.size === 0,
-                action: () => {
-                    void ConnectionService.DisconnectAll().catch((err: unknown) => showToast(formatError(err)));
-                },
+                action: disconnectAllSessions,
             },
         ],
     },
@@ -2444,9 +2920,9 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
             { separator: true },
             {
                 label: "操作说明",
-                action: () => showToast("双击主机连接；右键主机打开菜单；文件 → 本地终端可打开 PowerShell / 命令提示符 / 系统 shell；拖动侧栏右缘调宽；顶部菜单可切换终端主题；文件 → 从 WindTerm 导入可批量迁移会话。"),
+                action: () => showToast("双击主机连接；连接进度与失败原因显示在标签页，可重试或编辑主机；右键主机打开菜单；文件 → 本地终端可打开 PowerShell / 命令提示符 / 系统 shell；拖动侧栏右缘调宽；顶部菜单可切换终端主题；文件 → 从 WindTerm 导入可批量迁移会话。"),
             },
-            { label: "关于 SSH Terminal", action: () => { void showAboutDialog(); } },
+            { label: "关于 Cove", action: () => { void showAboutDialog(); } },
         ],
     },
 ];

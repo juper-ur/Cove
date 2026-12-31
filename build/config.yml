@@ -5,11 +5,11 @@ version: '3'
 
 # This information is used to generate the build assets.
 info:
-  companyName: "SSH Terminal" # The name of the company
-  productName: "SSH Terminal" # The name of the application
-  productIdentifier: "com.example.sshterminal" # The unique product identifier
-  description: "跨平台 SSH 与本地终端客户端" # The application description
-  copyright: "(c) 2026, SSH Terminal" # Copyright text
+  companyName: "Cove" # The name of the company
+  productName: "Cove" # The name of the application
+  productIdentifier: "io.github.juper-ur.cove" # The unique product identifier
+  description: "Cove — 轻量 SSH 与本地终端客户端" # The application description
+  copyright: "(c) 2026, Cove" # Copyright text
   comments: "Built with Wails v3" # Comments
   version: "0.2.0" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
