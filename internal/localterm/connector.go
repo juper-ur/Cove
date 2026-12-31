@@ -9,7 +9,7 @@ import (
 
 	"github.com/aymanbagabas/go-pty"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 const (

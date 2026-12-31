@@ -7,16 +7,16 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"ssh-terminal/internal/adapter"
-	"ssh-terminal/internal/domain"
-	"ssh-terminal/internal/localterm"
-	"ssh-terminal/internal/security"
-	"ssh-terminal/internal/service"
-	"ssh-terminal/internal/session"
-	"ssh-terminal/internal/sshclient"
-	"ssh-terminal/internal/store"
-	"ssh-terminal/internal/update"
-	"ssh-terminal/internal/windterm"
+	"github.com/juper-ur/Cove/internal/adapter"
+	"github.com/juper-ur/Cove/internal/domain"
+	"github.com/juper-ur/Cove/internal/localterm"
+	"github.com/juper-ur/Cove/internal/security"
+	"github.com/juper-ur/Cove/internal/service"
+	"github.com/juper-ur/Cove/internal/session"
+	"github.com/juper-ur/Cove/internal/sshclient"
+	"github.com/juper-ur/Cove/internal/store"
+	"github.com/juper-ur/Cove/internal/update"
+	"github.com/juper-ur/Cove/internal/windterm"
 )
 
 //go:embed all:frontend/dist
@@ -103,12 +103,12 @@ func main() {
 	updateService := service.NewUpdateService(updater)
 
 	app := application.New(application.Options{
-		Name:        "ssh-terminal",
+		Name:        "cove",
 		Description: "Cove — 轻量 SSH 与本地终端客户端",
 		// 单实例运行：避免多个进程并发写 profiles.json 与 vault.db，
 		// 重复启动时将已有主窗口唤起并退出新进程。
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "ssh-terminal",
+			UniqueID: "cove",
 			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
 				actions.ShowMainWindow()
 			},

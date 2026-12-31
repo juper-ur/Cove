@@ -14,13 +14,14 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 const (
-	credentialsFile   = "credentials.json"
-	dpapiEntropyTag   = "ssh-terminal-credentials-v1:"
-	dpapiEntropyLimit = 256
+	credentialsFile       = "credentials.json"
+	dpapiEntropyTag       = "cove-credentials-v1:"
+	legacyDpapiEntropyTag = "ssh-terminal-credentials-v1:"
+	dpapiEntropyLimit     = 256
 )
 
 type encryptedCredentials struct {
@@ -175,19 +176,26 @@ func (s *DPCredentialStore) writeLocked(entries map[string]string) error {
 }
 
 // dpapiEntropy 按主机 ID 构造附加熵，防止密文被挪用到其他主机条目。
-func dpapiEntropy(profileID string) []byte {
-	tag := dpapiEntropyTag + profileID
-	if len(tag) > dpapiEntropyLimit {
-		tag = tag[:dpapiEntropyLimit]
+func dpapiEntropyFor(tag, profileID string) []byte {
+	entropy := tag + profileID
+	if len(entropy) > dpapiEntropyLimit {
+		entropy = entropy[:dpapiEntropyLimit]
 	}
-	return []byte(tag)
+	return []byte(entropy)
+}
+
+func dpapiEntropy(profileID string) []byte {
+	return dpapiEntropyFor(dpapiEntropyTag, profileID)
 }
 
 func dpapiProtect(plain []byte, profileID string) ([]byte, error) {
 	if len(plain) == 0 {
 		return nil, errors.New("待加密凭据为空")
 	}
-	entropy := dpapiEntropy(profileID)
+	return dpapiProtectWithEntropy(plain, dpapiEntropy(profileID))
+}
+
+func dpapiProtectWithEntropy(plain, entropy []byte) ([]byte, error) {
 	in := windows.DataBlob{Size: uint32(len(plain)), Data: &plain[0]}
 	ent := windows.DataBlob{Size: uint32(len(entropy)), Data: &entropy[0]}
 	var out windows.DataBlob
@@ -202,7 +210,19 @@ func dpapiUnprotect(cipher []byte, profileID string) ([]byte, error) {
 	if len(cipher) == 0 {
 		return nil, errors.New("待解密凭据为空")
 	}
-	entropy := dpapiEntropy(profileID)
+	plain, err := dpapiUnprotectWithEntropy(cipher, dpapiEntropy(profileID))
+	if err == nil {
+		return plain, nil
+	}
+	// 兼容旧版熵标签加密的历史密文。
+	legacy, legacyErr := dpapiUnprotectWithEntropy(cipher, dpapiEntropyFor(legacyDpapiEntropyTag, profileID))
+	if legacyErr == nil {
+		return legacy, nil
+	}
+	return nil, err
+}
+
+func dpapiUnprotectWithEntropy(cipher, entropy []byte) ([]byte, error) {
 	in := windows.DataBlob{Size: uint32(len(cipher)), Data: &cipher[0]}
 	ent := windows.DataBlob{Size: uint32(len(entropy)), Data: &entropy[0]}
 	var out windows.DataBlob

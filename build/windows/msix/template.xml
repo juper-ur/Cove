@@ -8,27 +8,27 @@
         AllowPromptForPassword="false">
     </Settings>
     <Installer
-        Path="ssh-terminal.exe"
+        Path="cove.exe"
         Arguments=""
-        InstallLocation="C:\Program Files\My Company\SSH Terminal">
+        InstallLocation="C:\Program Files\juper-ur\Cove">
     </Installer>
     <PackageInformation
-        PackageName="SSH Terminal"
-        PackageDisplayName="SSH Terminal"
-        PublisherName="CN=My Company"
-        PublisherDisplayName="My Company"
+        PackageName="Cove"
+        PackageDisplayName="Cove"
+        PublisherName="CN=juper-ur"
+        PublisherDisplayName="juper-ur"
         Version="0.1.0.0"
-        PackageDescription="Windows SSH Terminal Client">
+        PackageDescription="Windows Cove Client">
         <Capabilities>
             <Capability Name="runFullTrust" />
             
         </Capabilities>
         <Applications>
             <Application
-                Id="com.example.sshterminal"
-                Description="Windows SSH Terminal Client"
-                DisplayName="SSH Terminal"
-                ExecutableName="ssh-terminal.exe"
+                Id="io.github.juper-ur.cove"
+                Description="Windows Cove Client"
+                DisplayName="Cove"
+                ExecutableName="cove.exe"
                 EntryPoint="Windows.FullTrustApplication">
                 
             </Application>
@@ -41,13 +41,13 @@
         </Dependencies>
         <Properties>
             <Framework>false</Framework>
-            <DisplayName>SSH Terminal</DisplayName>
-            <PublisherDisplayName>My Company</PublisherDisplayName>
-            <Description>Windows SSH Terminal Client</Description>
+            <DisplayName>Cove</DisplayName>
+            <PublisherDisplayName>juper-ur</PublisherDisplayName>
+            <Description>Windows Cove Client</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>
     </PackageInformation>
-    <SaveLocation PackagePath="ssh-terminal.msix" />
+    <SaveLocation PackagePath="cove.msix" />
     <PackageIntegrity>
         <CertificatePath></CertificatePath>
     </PackageIntegrity>

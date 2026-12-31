@@ -1,4 +1,4 @@
-module ssh-terminal
+module github.com/juper-ur/Cove
 
 go 1.26.0
 

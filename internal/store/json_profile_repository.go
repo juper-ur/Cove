@@ -14,24 +14,34 @@ import (
 	"sync"
 	"time"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 const (
-	appDirName      = "ssh-terminal"
-	profilesFile    = "profiles.json"
-	knownHostsFile  = "known_hosts"
-	filePermissions = 0o600
-	dirPermissions  = 0o700
+	appDirName       = "cove"
+	legacyAppDirName = "ssh-terminal"
+	profilesFile     = "profiles.json"
+	knownHostsFile   = "known_hosts"
+	filePermissions  = 0o600
+	dirPermissions   = 0o700
 )
 
 // ConfigDir 返回当前用户的配置目录，并在必要时创建。
+// 首次以 Cove 名称启动时，若新目录不存在而旧版 ssh-terminal 目录存在，
+// 会整体重命名迁移，保留原有主机配置、known_hosts 与 vault.db。
 func ConfigDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("获取用户配置目录失败: %w", err)
 	}
 	dir := filepath.Join(base, appDirName)
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		legacyDir := filepath.Join(base, legacyAppDirName)
+		if _, legacyErr := os.Stat(legacyDir); legacyErr == nil {
+			// 同卷重命名为原子操作；失败时继续创建新目录，不阻塞应用启动。
+			_ = os.Rename(legacyDir, dir)
+		}
+	}
 	if err := os.MkdirAll(dir, dirPermissions); err != nil {
 		return "", fmt.Errorf("创建应用配置目录失败: %w", err)
 	}

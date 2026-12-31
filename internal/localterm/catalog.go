@@ -1,7 +1,7 @@
 // Package localterm 提供基于伪终端（Windows ConPTY / Unix PTY）的本地 shell 会话。
 package localterm
 
-import "ssh-terminal/internal/domain"
+import "github.com/juper-ur/Cove/internal/domain"
 
 // shellSpec 描述一种可启动的本机 shell，路径与参数不暴露给前端。
 type shellSpec struct {

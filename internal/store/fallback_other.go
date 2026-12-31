@@ -5,7 +5,7 @@ package store
 import (
 	"errors"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 // ErrPlatformFallbackUnsupported 表示当前平台没有本地 DPAPI 回退存储。

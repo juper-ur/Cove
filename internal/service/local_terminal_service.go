@@ -3,8 +3,8 @@ package service
 import (
 	"fmt"
 
-	"ssh-terminal/internal/domain"
-	"ssh-terminal/internal/session"
+	"github.com/juper-ur/Cove/internal/domain"
+	"github.com/juper-ur/Cove/internal/session"
 )
 
 // LocalTerminalService 暴露本地 shell 列表与打开本地终端的操作。

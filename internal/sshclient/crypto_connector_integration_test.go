@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 // startTestSSHServer 在本地回环地址启动一个最小 SSH 服务端，用于端到端验证连接器。

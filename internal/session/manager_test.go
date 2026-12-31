@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 type fakeConnection struct {

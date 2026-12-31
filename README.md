@@ -92,7 +92,7 @@ macOS 使用同目录的 `build.sh`（需要 macOS + Xcode Command Line Tools，
 
 ## 跨平台兼容说明
 
-- 数据目录按平台隔离：Windows 为 `%APPDATA%\ssh-terminal`，macOS 为 `~/Library/Application Support/ssh-terminal`，Linux 为 `~/.config/ssh-terminal`，各平台配置互不共享。
+- 数据目录按平台隔离：Windows 为 `%APPDATA%\cove`，macOS 为 `~/Library/Application Support/cove`，Linux 为 `~/.config/cove`，各平台配置互不共享。首次以 Cove 名称启动时，若新目录不存在而旧版 `ssh-terminal` 目录存在，会自动整体重命名迁移，保留原有主机配置、`known_hosts` 与 `vault.db`。
 - 凭据保险库在 macOS 使用系统 Keychain、Linux 使用 Secret Service；旧版 DPAPI 回退存储与迁移逻辑仅 Windows 可用，其他平台在保险库不可用时会直接报错提示。
 - 应用内自动更新目前仅支持 Windows（NSIS 安装包）；macOS / Linux 上「检查更新」会提示前往 GitHub Releases 手动下载。
 - macOS 打包需在 macOS 上执行（Xcode Command Line Tools + CGO），使用 `build/darwin` 下的 Wails 任务生成 `.app` / `.dmg`；对外分发还需要 Developer ID 签名与公证。
@@ -121,10 +121,10 @@ macOS 使用同目录的 `build.sh`（需要 macOS + Xcode Command Line Tools，
 
 ## 主机密钥与凭据
 
-- 首次连接时应用会先获取服务端主机密钥指纹并弹窗确认，用户确认后才写入 `os.UserConfigDir()` 下的 `ssh-terminal\known_hosts`（Windows 为 `%APPDATA%\ssh-terminal\known_hosts`）；若检测到既有密钥变更则直接拒绝连接，防止中间人攻击。
+- 首次连接时应用会先获取服务端主机密钥指纹并弹窗确认，用户确认后才写入 `os.UserConfigDir()` 下的 `cove\known_hosts`（Windows 为 `%APPDATA%\cove\known_hosts`）；若检测到既有密钥变更则直接拒绝连接，防止中间人攻击。
 - 主机配置（名称、地址、端口、用户名、认证方式、私钥路径、文件夹、导入来源）保存在同目录 `profiles.json`，不包含口令。
-- 勾选「记住口令」后，口令与私钥口令存入凭据保险库：随机数据密钥（DEK）保存在 Windows 凭据管理器（`go-keyring`，服务名 `ssh-terminal-vault`），凭据用 AES-256-GCM 加密后写入同目录 `vault.db`（SQLite，纯 Go 驱动），AAD 绑定主机 ID，密文被挪用到其他条目会解密失败；打开应用时自动清零内存中的 DEK 与临时明文缓冲。
-- 升级自旧版时，启动会自动把旧 `credentials.json`（DPAPI）中的条目迁移到 `vault.db`，成功后旧文件改名为 `credentials.json.migrated` 备份；若系统钥匙串不可用则回退到旧 DPAPI 存储并在日志中告警。
+- 勾选「记住口令」后，口令与私钥口令存入凭据保险库：随机数据密钥（DEK）保存在 Windows 凭据管理器（`go-keyring`，服务名 `cove-vault`），凭据用 AES-256-GCM 加密后写入同目录 `vault.db`（SQLite，纯 Go 驱动），AAD 绑定主机 ID，密文被挪用到其他条目会解密失败；打开应用时自动清零内存中的 DEK 与临时明文缓冲。升级自旧版时若新服务名下没有密钥，会自动从旧服务名 `ssh-terminal-vault` 复制 DEK（旧条目保留作备份）。
+- 升级自旧版时，启动会自动把旧 `credentials.json`（DPAPI）中的条目迁移到 `vault.db`，成功后旧文件改名为 `credentials.json.migrated` 备份；旧版以 `ssh-terminal-credentials-v1:` 熵标签加密的 DPAPI 密文仍可解密；若系统钥匙串不可用则回退到旧 DPAPI 存储并在日志中告警。
 - 双击已保存主机时自动从保险库读取解密并直连；删除主机配置会同步清除对应密文；未勾选「记住口令」时口令仅存在于内存，不落盘。
 - 当前支持口令与本地私钥（含带口令私钥）认证、30 秒 SSH keepalive；SSH agent 转发与 SFTP 留待后续迭代。
 

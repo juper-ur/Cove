@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"ssh-terminal/internal/domain"
-	"ssh-terminal/internal/session"
+	"github.com/juper-ur/Cove/internal/domain"
+	"github.com/juper-ur/Cove/internal/session"
 )
 
 // ConnectionService 暴露 SSH 会话的连接、输入输出与断开操作。

@@ -5,13 +5,13 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import * as Zmodem from "zmodem.js";
 
-import * as ConnectionService from "../bindings/ssh-terminal/internal/service/connectionservice.js";
-import * as FileService from "../bindings/ssh-terminal/internal/service/fileservice.js";
-import * as LocalTerminalService from "../bindings/ssh-terminal/internal/service/localterminalservice.js";
-import * as ProfileService from "../bindings/ssh-terminal/internal/service/profileservice.js";
-import * as UpdateService from "../bindings/ssh-terminal/internal/service/updateservice.js";
-import * as WindTermService from "../bindings/ssh-terminal/internal/service/windtermservice.js";
-import * as WindowService from "../bindings/ssh-terminal/internal/service/windowservice.js";
+import * as ConnectionService from "../bindings/github.com/juper-ur/Cove/internal/service/connectionservice.js";
+import * as FileService from "../bindings/github.com/juper-ur/Cove/internal/service/fileservice.js";
+import * as LocalTerminalService from "../bindings/github.com/juper-ur/Cove/internal/service/localterminalservice.js";
+import * as ProfileService from "../bindings/github.com/juper-ur/Cove/internal/service/profileservice.js";
+import * as UpdateService from "../bindings/github.com/juper-ur/Cove/internal/service/updateservice.js";
+import * as WindTermService from "../bindings/github.com/juper-ur/Cove/internal/service/windtermservice.js";
+import * as WindowService from "../bindings/github.com/juper-ur/Cove/internal/service/windowservice.js";
 import {
     AuthMethod,
     SessionKind,
@@ -27,8 +27,26 @@ import {
     type WindTermImportOptions,
     type WindTermImportReport,
     type WindTermScanResult,
-} from "../bindings/ssh-terminal/internal/domain/models.js";
+} from "../bindings/github.com/juper-ur/Cove/internal/domain/models.js";
 import * as EventNames from "../bindings/events/index.js";
+
+// 兼容旧版 ssh-terminal.* 本地存储键：首次以 Cove 名称启动时迁移并清理旧键。
+const LEGACY_STORAGE_KEYS: ReadonlyArray<readonly [string, string]> = [
+    ["cove.theme", "ssh-terminal.theme"],
+    ["cove.settings", "ssh-terminal.settings"],
+    ["cove.sidebar-width", "ssh-terminal.sidebar-width"],
+    ["cove.sidebar-collapsed", "ssh-terminal.sidebar-collapsed"],
+    ["cove.skip-update", "ssh-terminal.skip-update"],
+];
+for (const [key, legacyKey] of LEGACY_STORAGE_KEYS) {
+    const legacyValue = localStorage.getItem(legacyKey);
+    if (legacyValue !== null) {
+        if (localStorage.getItem(key) === null) {
+            localStorage.setItem(key, legacyValue);
+        }
+        localStorage.removeItem(legacyKey);
+    }
+}
 
 type SessionPhase = "connecting" | "active" | "failed";
 
@@ -266,7 +284,7 @@ const THEMES: ThemePreset[] = [
     },
 ];
 
-const THEME_STORAGE_KEY = "ssh-terminal.theme";
+const THEME_STORAGE_KEY = "cove.theme";
 const DEFAULT_THEME_ID = "midnight";
 let activeThemeId = DEFAULT_THEME_ID;
 
@@ -341,7 +359,7 @@ interface TerminalSettings {
     cursorBlink: boolean;
 }
 
-const SETTINGS_STORAGE_KEY = "ssh-terminal.settings";
+const SETTINGS_STORAGE_KEY = "cove.settings";
 const DEFAULT_SETTINGS: TerminalSettings = { fontSize: 14, scrollback: 5000, cursorBlink: true };
 
 function clampInt(value: number, min: number, max: number, fallback: number): number {
@@ -475,8 +493,8 @@ function formatConnection(info: SessionInfo): string {
 const SIDEBAR_DEFAULT = 240;
 const SIDEBAR_MIN = 168;
 const SIDEBAR_MAX_RATIO = 0.45;
-const SIDEBAR_STORAGE_KEY = "ssh-terminal.sidebar-width";
-const SIDEBAR_COLLAPSED_KEY = "ssh-terminal.sidebar-collapsed";
+const SIDEBAR_STORAGE_KEY = "cove.sidebar-width";
+const SIDEBAR_COLLAPSED_KEY = "cove.sidebar-collapsed";
 
 function setSidebarCollapsed(collapsed: boolean, persist: boolean): void {
     appRoot.classList.toggle("sidebar-collapsed", collapsed);
@@ -2222,7 +2240,7 @@ Events.On(EventNames.SessionState, (event) => {
 
 // ---------- 自动更新（仅使用 NSIS 安装包） ----------
 
-const SKIP_UPDATE_KEY = "ssh-terminal.skip-update";
+const SKIP_UPDATE_KEY = "cove.skip-update";
 let checkingUpdate = false;
 let installingUpdate = false;
 let pendingUpdate: UpdateInfo | null = null;

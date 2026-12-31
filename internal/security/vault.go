@@ -22,14 +22,15 @@ import (
 	"github.com/zalando/go-keyring"
 	_ "modernc.org/sqlite" // 注册纯 Go SQLite 驱动，避免 CGO 依赖
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 const (
-	keyringService = "ssh-terminal-vault"
-	keyringAccount = "dek-v1"
-	cipherPrefix   = "v1:"
-	dekSize        = 32
+	keyringService       = "cove-vault"
+	legacyKeyringService = "ssh-terminal-vault"
+	keyringAccount       = "dek-v1"
+	cipherPrefix         = "v1:"
+	dekSize              = 32
 )
 
 // ErrKeyNotFound 表示钥匙串中尚无本应用的保险库密钥。
@@ -116,12 +117,32 @@ CREATE TABLE IF NOT EXISTS credentials (
 
 func loadOrCreateDEK(keys KeyProvider) ([]byte, error) {
 	encoded, err := keys.Load(keyringService, keyringAccount)
-	if errors.Is(err, ErrKeyNotFound) {
-		return createDEK(keys)
+	if err == nil {
+		return decodeDEK(encoded)
 	}
-	if err != nil {
+	if !errors.Is(err, ErrKeyNotFound) {
 		return nil, fmt.Errorf("读取保险库密钥失败: %w", err)
 	}
+	// 兼容旧版服务名：首次以 Cove 名称启动时把旧密钥复制到新服务名下。
+	legacy, legacyErr := keys.Load(legacyKeyringService, keyringAccount)
+	if legacyErr == nil {
+		dek, decodeErr := decodeDEK(legacy)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		if saveErr := keys.Save(keyringService, keyringAccount, legacy); saveErr != nil {
+			zero(dek)
+			return nil, fmt.Errorf("迁移保险库密钥失败: %w", saveErr)
+		}
+		return dek, nil
+	}
+	if !errors.Is(legacyErr, ErrKeyNotFound) {
+		return nil, fmt.Errorf("读取旧版保险库密钥失败: %w", legacyErr)
+	}
+	return createDEK(keys)
+}
+
+func decodeDEK(encoded string) ([]byte, error) {
 	dek, err := hex.DecodeString(encoded)
 	if err != nil || len(dek) != dekSize {
 		return nil, errors.New("保险库密钥格式无效")

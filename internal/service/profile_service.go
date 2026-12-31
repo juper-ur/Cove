@@ -4,7 +4,7 @@ package service
 import (
 	"fmt"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 // ProfileService 暴露主机配置的增删改查。

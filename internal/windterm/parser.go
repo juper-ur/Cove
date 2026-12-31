@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 // ParsedSession 是解析后的会话项；AutoLogin 为密文，只在后端内部流转。

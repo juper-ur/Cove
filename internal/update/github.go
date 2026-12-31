@@ -126,7 +126,7 @@ func (g *GitHubSource) fetch(ctx context.Context, url string) (io.ReadCloser, er
 		return nil, fmt.Errorf("创建请求失败: %w", err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "ssh-terminal-updater")
+	req.Header.Set("User-Agent", "cove-updater")
 	resp, err := g.client.Do(req) //nolint:gosec // URL 由固定的 GitHub API 地址与仓库名拼接，不接受用户输入
 	if err != nil {
 		return nil, fmt.Errorf("请求更新服务失败: %w", err)
@@ -155,7 +155,7 @@ func (g *GitHubSource) Download(
 	if err != nil {
 		return fmt.Errorf("创建下载请求失败: %w", err)
 	}
-	req.Header.Set("User-Agent", "ssh-terminal-updater")
+	req.Header.Set("User-Agent", "cove-updater")
 	resp, err := g.downloadClient.Do(req) //nolint:gosec // URL 来自 GitHub Release 资产地址
 	if err != nil {
 		return fmt.Errorf("下载安装包失败: %w", err)

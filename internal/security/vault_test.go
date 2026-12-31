@@ -1,12 +1,13 @@
 package security
 
 import (
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 type memoryKeys struct {
@@ -136,5 +137,25 @@ func TestVaultReopensWithSameKey(t *testing.T) {
 	cred, err := second.Load("h")
 	if err != nil || cred.Password != "p" {
 		t.Fatalf("Load after reopen = %+v, %v", cred, err)
+	}
+}
+
+func TestVaultMigratesLegacyKeyringEntry(t *testing.T) {
+	dek := strings.Repeat("ab", dekSize)
+	keys := &memoryKeys{values: map[string]string{
+		legacyKeyringService + "/" + keyringAccount: dek,
+	}}
+	_, dbPath := newTestVault(t, keys)
+	if keys.values[keyringService+"/"+keyringAccount] != dek {
+		t.Fatal("expected legacy DEK to be copied to new keyring service")
+	}
+	// 旧钥匙串条目保留作为备份，不影响新服务名重新打开同一保险库。
+	reopened, err := OpenVault(dbPath, keys)
+	if err != nil {
+		t.Fatalf("reopen with migrated key: %v", err)
+	}
+	defer func() { _ = reopened.Close() }()
+	if got := hex.EncodeToString(reopened.dek); got != dek {
+		t.Fatalf("reopened DEK = %s, want %s", got, dek)
 	}
 }

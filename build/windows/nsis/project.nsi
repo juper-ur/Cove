@@ -19,7 +19,7 @@
 ####
 ## The following information is taken from the wails_tools.nsh file, but they can be overwritten here.
 ####
-## !define INFO_PROJECTNAME    "my-project" # Default "ssh-terminal"
+## !define INFO_PROJECTNAME    "my-project" # Default "cove"
 ## !define INFO_COMPANYNAME    "My Company" # Default "My Company"
 ## !define INFO_PRODUCTNAME    "My Product Name" # Default "SSH Terminal"
 ## !define INFO_PRODUCTVERSION "1.0.0"     # Default "0.1.0"

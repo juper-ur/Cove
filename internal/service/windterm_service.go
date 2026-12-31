@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"ssh-terminal/internal/domain"
-	"ssh-terminal/internal/windterm"
+	"github.com/juper-ur/Cove/internal/domain"
+	"github.com/juper-ur/Cove/internal/windterm"
 )
 
 // DirectoryChooser 抽象原生目录选择对话框，使服务层不直接依赖 Wails。

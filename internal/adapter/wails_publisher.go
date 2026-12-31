@@ -4,7 +4,7 @@ package adapter
 import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 // 事件名与载荷类型一一对应，绑定生成器会据此产出强类型 TS 事件 API。

@@ -10,7 +10,7 @@ import (
 	"sort"
 	"sync"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 const (

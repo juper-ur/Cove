@@ -15,8 +15,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"ssh-terminal/internal/domain"
-	"ssh-terminal/internal/store"
+	"github.com/juper-ur/Cove/internal/domain"
+	"github.com/juper-ur/Cove/internal/store"
 )
 
 const (

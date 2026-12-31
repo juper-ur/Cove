@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"ssh-terminal/internal/domain"
-	"ssh-terminal/internal/update"
+	"github.com/juper-ur/Cove/internal/domain"
+	"github.com/juper-ur/Cove/internal/update"
 )
 
 const updateCheckTimeout = 20 * time.Second

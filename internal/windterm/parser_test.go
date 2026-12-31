@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 func TestParseSessionsLenient(t *testing.T) {

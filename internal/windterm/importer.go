@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 // Importer 把 WindTerm 的会话与凭据导入到本应用的主机配置和凭据保险库。

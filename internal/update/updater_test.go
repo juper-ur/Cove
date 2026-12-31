@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 func TestGitHubSourceLatestRelease(t *testing.T) {
@@ -108,7 +108,7 @@ func TestSelectInstallerAsset(t *testing.T) {
 	t.Parallel()
 	assets := []ReleaseAsset{
 		{Name: "SHA256SUMS"},
-		{Name: "ssh-terminal.exe"},
+		{Name: "cove.exe"},
 		{Name: "SSH-Terminal-Setup-0.2.0.exe", Size: 10},
 		{Name: "SSH-Terminal-Setup-0.2.0-amd64.exe", Size: 20},
 	}
@@ -120,7 +120,7 @@ func TestSelectInstallerAsset(t *testing.T) {
 		t.Fatalf("unexpected asset: %+v", got)
 	}
 
-	if _, ok := selectInstallerAsset([]ReleaseAsset{{Name: "ssh-terminal.exe"}}); ok {
+	if _, ok := selectInstallerAsset([]ReleaseAsset{{Name: "cove.exe"}}); ok {
 		t.Fatal("portable exe must not be selected as installer")
 	}
 }
@@ -190,7 +190,7 @@ func TestUpdaterCheckWithoutInstaller(t *testing.T) {
 	t.Parallel()
 	source := &fakeSource{release: &Release{
 		TagName: "v0.2.0",
-		Assets:  []ReleaseAsset{{Name: "ssh-terminal.exe"}},
+		Assets:  []ReleaseAsset{{Name: "cove.exe"}},
 	}}
 	updater := newTestUpdater(t, source)
 	if _, err := updater.Check(context.Background()); err == nil {

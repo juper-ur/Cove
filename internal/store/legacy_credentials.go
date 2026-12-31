@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 // MigrateLegacyCredentials 将旧版 DPAPI 凭据文件迁移到新的凭据存储。

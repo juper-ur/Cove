@@ -3,6 +3,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 func TestDPCredentialStore_RoundTrip(t *testing.T) {
@@ -46,6 +47,21 @@ func TestDPCredentialStore_RoundTrip(t *testing.T) {
 	}
 	if _, err := s.Load("p1"); !errors.Is(err, domain.ErrCredentialNotFound) {
 		t.Fatalf("expected ErrCredentialNotFound after clear, got %v", err)
+	}
+}
+
+func TestDPAPIUnprotectLegacyEntropy(t *testing.T) {
+	plain := []byte(`{"password":"legacy-secret"}`)
+	cipher, err := dpapiProtectWithEntropy(plain, dpapiEntropyFor(legacyDpapiEntropyTag, "p1"))
+	if err != nil {
+		t.Fatalf("protect legacy: %v", err)
+	}
+	got, err := dpapiUnprotect(cipher, "p1")
+	if err != nil {
+		t.Fatalf("unprotect legacy: %v", err)
+	}
+	if !bytes.Equal(got, plain) {
+		t.Fatalf("legacy plaintext = %q, want %q", got, plain)
 	}
 }
 

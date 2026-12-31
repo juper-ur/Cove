@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 func TestConnector_AvailableShells(t *testing.T) {

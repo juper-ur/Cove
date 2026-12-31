@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"ssh-terminal/internal/domain"
+	"github.com/juper-ur/Cove/internal/domain"
 )
 
 func TestJSONProfileRepository_CRUD(t *testing.T) {
