@@ -66,6 +66,12 @@ type LocalShellConnector interface {
 	Start(ctx context.Context, shellID string, onOutput func([]byte), onExit func(error)) (SSHConnection, error)
 }
 
+// SettingsRepository 负责应用级界面偏好设置的持久化。
+type SettingsRepository interface {
+	Load() (AppSettings, error)
+	Save(settings AppSettings) (AppSettings, error)
+}
+
 // CredentialStore 负责加密保存与读取连接口令，隔离 DPAPI 等平台细节。
 type CredentialStore interface {
 	Save(profileID string, cred Credential) error

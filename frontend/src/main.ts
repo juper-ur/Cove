@@ -31,24 +31,9 @@ import {
 import * as EventNames from "../bindings/events/index.js";
 import { formatError } from "./errors.js";
 import { SFTPPanel } from "./sftp.js";
+import { SettingsStore } from "./settingsStore.js";
 
-// 兼容旧版 ssh-terminal.* 本地存储键：首次以 Cove 名称启动时迁移并清理旧键。
-const LEGACY_STORAGE_KEYS: ReadonlyArray<readonly [string, string]> = [
-    ["cove.theme", "ssh-terminal.theme"],
-    ["cove.settings", "ssh-terminal.settings"],
-    ["cove.sidebar-width", "ssh-terminal.sidebar-width"],
-    ["cove.sidebar-collapsed", "ssh-terminal.sidebar-collapsed"],
-    ["cove.skip-update", "ssh-terminal.skip-update"],
-];
-for (const [key, legacyKey] of LEGACY_STORAGE_KEYS) {
-    const legacyValue = localStorage.getItem(legacyKey);
-    if (legacyValue !== null) {
-        if (localStorage.getItem(key) === null) {
-            localStorage.setItem(key, legacyValue);
-        }
-        localStorage.removeItem(legacyKey);
-    }
-}
+const settingsStore = new SettingsStore();
 
 type SessionPhase = "connecting" | "active" | "failed";
 
@@ -286,7 +271,6 @@ const THEMES: ThemePreset[] = [
     },
 ];
 
-const THEME_STORAGE_KEY = "cove.theme";
 const DEFAULT_THEME_ID = "midnight";
 let activeThemeId = DEFAULT_THEME_ID;
 
@@ -330,7 +314,7 @@ function applyTheme(id: string, persist: boolean): void {
         }
     }
     if (persist) {
-        localStorage.setItem(THEME_STORAGE_KEY, preset.id);
+        settingsStore.update({ theme: preset.id });
         setStatus(`终端主题已切换：${preset.name}`);
     }
 }
@@ -361,7 +345,6 @@ interface TerminalSettings {
     cursorBlink: boolean;
 }
 
-const SETTINGS_STORAGE_KEY = "cove.settings";
 const DEFAULT_SETTINGS: TerminalSettings = { fontSize: 14, scrollback: 5000, cursorBlink: true };
 
 function clampInt(value: number, min: number, max: number, fallback: number): number {
@@ -371,24 +354,7 @@ function clampInt(value: number, min: number, max: number, fallback: number): nu
     return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-function loadTerminalSettings(): TerminalSettings {
-    try {
-        const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-        if (!raw) {
-            return { ...DEFAULT_SETTINGS };
-        }
-        const parsed = JSON.parse(raw) as Partial<TerminalSettings>;
-        return {
-            fontSize: clampInt(Number(parsed.fontSize), 10, 24, DEFAULT_SETTINGS.fontSize),
-            scrollback: clampInt(Number(parsed.scrollback), 1000, 50000, DEFAULT_SETTINGS.scrollback),
-            cursorBlink: typeof parsed.cursorBlink === "boolean" ? parsed.cursorBlink : DEFAULT_SETTINGS.cursorBlink,
-        };
-    } catch {
-        return { ...DEFAULT_SETTINGS };
-    }
-}
-
-let terminalSettings: TerminalSettings = loadTerminalSettings();
+let terminalSettings: TerminalSettings = { ...DEFAULT_SETTINGS };
 
 function el<T extends HTMLElement>(id: string): T {
     const node = document.getElementById(id);
@@ -486,15 +452,13 @@ function formatConnection(info: SessionInfo): string {
 const SIDEBAR_DEFAULT = 240;
 const SIDEBAR_MIN = 168;
 const SIDEBAR_MAX_RATIO = 0.45;
-const SIDEBAR_STORAGE_KEY = "cove.sidebar-width";
-const SIDEBAR_COLLAPSED_KEY = "cove.sidebar-collapsed";
 
 function setSidebarCollapsed(collapsed: boolean, persist: boolean): void {
     appRoot.classList.toggle("sidebar-collapsed", collapsed);
     sidebarToggle.title = collapsed ? "展开侧栏" : "收起侧栏";
     sidebarToggle.textContent = collapsed ? "»" : "☰";
     if (persist) {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+        settingsStore.update({ sidebarCollapsed: collapsed });
     }
 }
 
@@ -513,14 +477,14 @@ function applySidebarWidth(width: number, persist: boolean): void {
     const clamped = clampSidebarWidth(width);
     appRoot.style.setProperty("--sidebar-width", `${clamped}px`);
     if (persist) {
-        localStorage.setItem(SIDEBAR_STORAGE_KEY, String(clamped));
+        settingsStore.update({ sidebarWidth: clamped });
     }
 }
 
-function initSidebarResize(): void {
-    const stored = Number(localStorage.getItem(SIDEBAR_STORAGE_KEY));
-    applySidebarWidth(Number.isFinite(stored) && stored > 0 ? stored : SIDEBAR_DEFAULT, false);
-    setSidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1", false);
+function initSidebarResize(initialWidth: number, initialCollapsed: boolean): void {
+    const width = Number.isFinite(initialWidth) && initialWidth > 0 ? initialWidth : SIDEBAR_DEFAULT;
+    applySidebarWidth(width, false);
+    setSidebarCollapsed(initialCollapsed, false);
     sidebarToggle.addEventListener("click", () => {
         setSidebarCollapsed(!appRoot.classList.contains("sidebar-collapsed"), true);
     });
@@ -616,11 +580,11 @@ function saveTerminalSettings(): void {
         scrollback: clampInt(Number(setScrollback.value), 1000, 50000, terminalSettings.scrollback),
         cursorBlink: setCursorBlink.checked,
     };
-    try {
-        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(terminalSettings));
-    } catch {
-        // localStorage 不可用时设置仅在本次会话生效。
-    }
+    settingsStore.update({
+        fontSize: terminalSettings.fontSize,
+        scrollback: terminalSettings.scrollback,
+        cursorBlink: terminalSettings.cursorBlink,
+    });
     for (const view of views.values()) {
         if (!view.term) {
             continue;
@@ -2237,9 +2201,7 @@ Events.On(EventNames.SessionState, (event) => {
 
 // ---------- 自动更新（仅使用 NSIS 安装包） ----------
 
-const SKIP_UPDATE_KEY = "cove.skip-update";
-let checkingUpdate = false;
-let installingUpdate = false;
+let checkingUpdate = false;let installingUpdate = false;
 let pendingUpdate: UpdateInfo | null = null;
 
 function formatMegabytes(bytes: number): string {
@@ -2260,7 +2222,7 @@ function closeUpdateModal(): void {
         return;
     }
     if (pendingUpdate) {
-        localStorage.setItem(SKIP_UPDATE_KEY, pendingUpdate.latestVersion);
+        settingsStore.update({ skipUpdateVersion: pendingUpdate.latestVersion });
     }
     updateModal.classList.add("hidden");
 }
@@ -2319,7 +2281,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
             return;
         }
         // 自动检查时尊重用户上次选择的「稍后提醒」版本，手动检查始终提示。
-        if (!manual && localStorage.getItem(SKIP_UPDATE_KEY) === info.latestVersion) {
+        if (!manual && settingsStore.snapshot().skipUpdateVersion === info.latestVersion) {
             return;
         }
         showUpdateModal(info);
@@ -3142,17 +3104,28 @@ sftpPanel = new SFTPPanel({
     setStatus,
 });
 
+async function bootstrapApplication(): Promise<void> {
+    const settings = await settingsStore.load();
+    terminalSettings = {
+        fontSize: settings.fontSize,
+        scrollback: settings.scrollback,
+        cursorBlink: settings.cursorBlink,
+    };
+    applyTheme(settings.theme || DEFAULT_THEME_ID, false);
+    initSidebarResize(settings.sidebarWidth, settings.sidebarCollapsed);
+    setStatus("就绪");
+    // 启动后延迟自动检查更新，避免与首屏初始化、SSH 连接抢占资源。
+    setTimeout(() => {
+        void checkForUpdates(false);
+    }, 3000);
+}
+
 initMenubar();
-initWindowControls();initWindTermWizard();
+initWindowControls();
+initWindTermWizard();
 initSettingsModal();
 initInfoModal();
 initNewTabButton();
-applyTheme(localStorage.getItem(THEME_STORAGE_KEY) ?? DEFAULT_THEME_ID, false);
-initSidebarResize();
 void refreshHosts();
 void loadLocalShells();
-setStatus("就绪");
-// 启动后延迟自动检查更新，避免与首屏初始化、SSH 连接抢占资源。
-setTimeout(() => {
-    void checkForUpdates(false);
-}, 3000);
+void bootstrapApplication();

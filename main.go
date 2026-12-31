@@ -75,6 +75,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	settingsRepo, err := store.NewJSONSettingsRepository()
+	if err != nil {
+		log.Fatal(err)
+	}
 	creds, closeCreds := openCredentialStore()
 	publisher := &adapter.WailsPublisher{}
 	connector := sshclient.NewCryptoConnector()
@@ -84,6 +88,7 @@ func main() {
 
 	fileDialogs := adapter.NewWailsFileDialogs(nil)
 	profileService := service.NewProfileService(repo, creds)
+	settingsService := service.NewSettingsService(settingsRepo)
 	connectionService := service.NewConnectionService(manager, repo, connector, creds)
 	localTerminalService := service.NewLocalTerminalService(manager)
 	windowService := service.NewWindowService(actions)
@@ -120,6 +125,7 @@ func main() {
 		},
 		Services: []application.Service{
 			application.NewService(profileService),
+			application.NewService(settingsService),
 			application.NewService(connectionService),
 			application.NewService(localTerminalService),
 			application.NewService(windowService),
