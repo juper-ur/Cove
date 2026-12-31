@@ -5,7 +5,7 @@
 		<key>CFBundleDisplayName</key>
 		<string>Cove</string>
 		<key>CFBundleExecutable</key>
-		<string>ssh-terminal</string>
+		<string>cove</string>
 		<key>CFBundleGetInfoString</key>
 		<string>Built with Wails v3</string>
 		<key>CFBundleIdentifier</key>

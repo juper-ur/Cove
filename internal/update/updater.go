@@ -200,12 +200,12 @@ func (u *Updater) downloadInstaller(
 	if baseDir == "" {
 		baseDir = os.TempDir()
 	}
-	dir := filepath.Join(baseDir, "ssh-terminal-update")
+	dir := filepath.Join(baseDir, "cove-update")
 	//nolint:gosec // 目录位于当前用户临时目录，仅用于存放待安装的更新包
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", fmt.Errorf("创建更新临时目录失败: %w", err)
 	}
-	installerPath = filepath.Join(dir, "SSH-Terminal-Setup.exe")
+	installerPath = filepath.Join(dir, "Cove-Setup.exe")
 	file, err := os.Create(installerPath) //nolint:gosec // 路径由临时目录与固定文件名拼接
 	if err != nil {
 		return "", "", fmt.Errorf("创建安装包文件失败: %w", err)

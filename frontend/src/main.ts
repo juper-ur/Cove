@@ -429,6 +429,10 @@ const rowPassword = el<HTMLDivElement>("row-password");
 const rowKey = el<HTMLDivElement>("row-key");
 const rowPassphrase = el<HTMLDivElement>("row-passphrase");
 const settingsModal = el<HTMLDivElement>("settings-modal");
+const infoModal = el<HTMLDivElement>("info-modal");
+const infoTitle = el<HTMLHeadingElement>("info-title");
+const infoSubtitle = el<HTMLParagraphElement>("info-subtitle");
+const infoBody = el<HTMLDivElement>("info-body");
 const setFontSize = el<HTMLInputElement>("set-font-size");
 const setScrollback = el<HTMLInputElement>("set-scrollback");
 const setCursorBlink = el<HTMLInputElement>("set-cursor-blink");
@@ -771,20 +775,6 @@ function closeSessionTab(view: SessionView): void {
         setStatus("已取消连接");
     }
     removeSession(id);
-}
-
-function findViewByProfile(profileID: string, phases: SessionPhase[]): SessionView | undefined {
-    if (!profileID) {
-        return undefined;
-    }
-    for (const view of views.values()) {
-        if (view.info.kind === SessionKind.SessionKindSSH
-            && view.info.profileId === profileID
-            && phases.includes(view.phase)) {
-            return view;
-        }
-    }
-    return undefined;
 }
 
 // 根据视图信息还原主机配置，供失败标签页的「重试」「编辑主机」使用。
@@ -1290,11 +1280,53 @@ function buildViewShell(
         profile,
     };
     tab.addEventListener("click", () => activateSession(view.info.id));
+    tab.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showTabContextMenu(view, event.clientX, event.clientY);
+    });
     tabClose.addEventListener("click", (event) => {
         event.stopPropagation();
         closeSessionTab(view);
     });
     return view;
+}
+
+// 复制会话：按当前标签页的主机配置再开一个独立连接；本地终端则重新打开同一种 Shell。
+function duplicateSession(view: SessionView): void {
+    if (view.info.kind === SessionKind.SessionKindLocal) {
+        const shell = localShells.find((item) => item.name === view.info.name);
+        if (!shell) {
+            showToast("未找到对应的本地 Shell");
+            return;
+        }
+        void openLocalTerminal(shell.id);
+        return;
+    }
+    const profile = resolveViewProfile(view);
+    if (!profile) {
+        openModal();
+        return;
+    }
+    const saved = profile.id ? profilesCache.find((item) => item.id === profile.id) : undefined;
+    if (saved) {
+        void connectSavedProfile(saved);
+        return;
+    }
+    // 快速连接未保存的主机没有可复用凭据，重新弹出表单填写口令（主机信息已预填）。
+    openHostModal(profile, true, true);
+}
+
+function showTabContextMenu(view: SessionView, x: number, y: number): void {
+    hideContextMenu();
+    addContextMenuItem("复制会话", false, () => duplicateSession(view));
+    addContextMenuItem("关闭标签页", false, () => closeSessionTab(view));
+    contextMenu.classList.remove("hidden");
+    const rect = contextMenu.getBoundingClientRect();
+    const left = Math.min(x, Math.max(8, window.innerWidth - rect.width - 8));
+    const top = Math.min(y, Math.max(8, window.innerHeight - rect.height - 8));
+    contextMenu.style.left = `${left}px`;
+    contextMenu.style.top = `${top}px`;
 }
 
 // 会话就绪后在标签页内创建 xterm 终端并接入输入输出。
@@ -1492,6 +1524,9 @@ function findMatchingAttempt(info: SessionInfo): AwaitingAttempt | undefined {
         return undefined;
     }
     return awaitingAttempts.find((attempt) => {
+        if (attempt.bound) {
+            return false;
+        }
         if (attempt.savedID && info.profileId) {
             return attempt.savedID === info.profileId;
         }
@@ -1604,13 +1639,8 @@ function isCredentialError(message: string): boolean {
 }
 
 async function connectSavedProfile(profile: HostProfile): Promise<void> {
-    // 同一主机已有连接中或已连接的标签页时直接切换过去，避免重复发起连接。
-    const existing = findViewByProfile(profile.id, ["connecting", "active"]);
-    if (existing) {
-        activateSession(existing.info.id);
-        return;
-    }
-    // 之前失败的标签页在重试时先清理，避免同一主机堆叠多个失败标签页。
+    // 之前失败的标签页在重试时先清理，避免同一主机堆叠多个失败标签页；
+    // 已连接或连接中的会话允许继续新建，同一主机可同时打开多个会话。
     for (const [id, view] of [...views]) {
         if (view.phase === "failed" && view.info.profileId === profile.id) {
             removeSession(id);
@@ -2045,7 +2075,7 @@ document.addEventListener("click", (event) => {
 });
 document.addEventListener("contextmenu", (event) => {
     const target = event.target as HTMLElement | null;
-    if (!target?.closest(".host-item")) {
+    if (!target?.closest(".host-item") && !target?.closest(".tab")) {
         hideContextMenu();
     }
     closeMenus();
@@ -2064,6 +2094,9 @@ document.addEventListener("keydown", (event) => {
         }
         if (!settingsModal.classList.contains("hidden")) {
             closeSettingsModal();
+        }
+        if (!infoModal.classList.contains("hidden")) {
+            closeInfoModal();
         }
     }
 });
@@ -2844,6 +2877,70 @@ function disconnectActiveSession(): void {
     void ConnectionService.Disconnect(activeID).catch((err: unknown) => showToast(formatError(err)));
 }
 
+// ---------- 操作说明 / 关于弹窗 ----------
+
+function createInfoSection(title: string, items: string[]): HTMLDivElement {
+    const section = document.createElement("div");
+    section.className = "info-section";
+    const heading = document.createElement("div");
+    heading.className = "section-title";
+    heading.textContent = title;
+    const list = document.createElement("ul");
+    list.className = "info-list";
+    for (const item of items) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        list.appendChild(li);
+    }
+    section.append(heading, list);
+    return section;
+}
+
+function openInfoModal(title: string, subtitle: string, content: HTMLElement[]): void {
+    infoTitle.textContent = title;
+    infoSubtitle.textContent = subtitle;
+    infoSubtitle.classList.toggle("hidden", subtitle === "");
+    infoBody.replaceChildren(...content);
+    infoModal.classList.remove("hidden");
+}
+
+function closeInfoModal(): void {
+    infoModal.classList.add("hidden");
+}
+
+function openHelpModal(): void {
+    openInfoModal("操作说明", "常用操作与界面提示", [
+        createInfoSection("主机与会话", [
+            "双击左侧已保存的主机即可发起连接；右键主机可连接、编辑或删除。同一主机可以同时打开多个独立会话。",
+            "点击标签栏「+」或「文件」菜单可以新建 SSH 连接、打开本地终端或从 WindTerm 导入。",
+            "连接进度和失败原因显示在标签页内；连接失败后可点「重试」「编辑主机」或「关闭」。",
+            "右击标签页可「复制会话」（按相同主机配置再开一个连接）或「关闭标签页」。",
+            "首次连接未知主机会弹窗显示 SHA256 指纹，确认后写入本机 known_hosts；主机密钥发生变化时会拒绝连接。",
+        ]),
+        createInfoSection("界面与终端", [
+            "顶部菜单可切换 8 套终端主题、收起/展开侧栏、恢复默认侧栏宽度；拖动侧栏右缘可调整宽度。",
+            "「文件 → 设置」可调整终端字号、回滚缓冲区行数与光标闪烁，修改后立即作用于已打开的终端。",
+            "本地终端支持 PowerShell、命令提示符（macOS / Linux 为系统 Shell），与 SSH 会话共用标签页和主题。",
+            "文件传输：远端执行 rz 上传、sz 下载时，会弹出系统文件对话框完成 ZMODEM 传输。",
+        ]),
+        createInfoSection("数据与迁移", [
+            "「文件 → 从 WindTerm 导入」可批量迁移会话、分组与已保存密码。",
+            "主机配置、known_hosts 与凭据保险库保存在本机独立数据目录；口令经 AES-256-GCM 加密，数据密钥保存在系统钥匙串。",
+            "「帮助 → 检查更新」通过 GitHub Releases 检查新版本（目前仅 Windows 支持应用内更新）。",
+        ]),
+    ]);
+}
+
+function initInfoModal(): void {
+    el<HTMLButtonElement>("btn-close-info").addEventListener("click", closeInfoModal);
+    el<HTMLButtonElement>("btn-info-ok").addEventListener("click", closeInfoModal);
+    infoModal.addEventListener("click", (event) => {
+        if (event.target === infoModal) {
+            closeInfoModal();
+        }
+    });
+}
+
 async function showAboutDialog(): Promise<void> {
     let version = "";
     try {
@@ -2851,8 +2948,43 @@ async function showAboutDialog(): Promise<void> {
     } catch {
         version = "";
     }
-    const versionText = version === "" ? "" : ` ${version}`;
-    showToast(`Cove${versionText} · 轻量 SSH 与本地终端客户端 · Wails v3`);
+    const brand = document.createElement("div");
+    brand.className = "about-brand";
+    const mark = document.createElement("div");
+    mark.className = "about-mark";
+    mark.textContent = ">_";
+    const meta = document.createElement("div");
+    meta.className = "about-meta";
+    const name = document.createElement("div");
+    name.className = "about-name";
+    name.textContent = "Cove";
+    const tagline = document.createElement("div");
+    tagline.className = "about-tagline";
+    tagline.textContent = "轻量 SSH 与本地终端客户端";
+    meta.append(name, tagline);
+    brand.append(mark, meta);
+
+    const facts = document.createElement("div");
+    facts.className = "about-facts";
+    const rows: [string, string][] = [
+        ["版本", version || "未知"],
+        ["界面", "Wails v3 · xterm.js"],
+        ["仓库", "https://github.com/juper-ur/Cove"],
+        ["数据", "主机配置与凭据只保存在本机；口令经 AES-256-GCM 加密，数据密钥保存在系统钥匙串"],
+    ];
+    for (const [label, value] of rows) {
+        const row = document.createElement("div");
+        row.className = "about-fact";
+        const key = document.createElement("span");
+        key.className = "about-fact-label";
+        key.textContent = label;
+        const text = document.createElement("span");
+        text.className = "about-fact-value";
+        text.textContent = value;
+        row.append(key, text);
+        facts.appendChild(row);
+    }
+    openInfoModal("关于 Cove", "", [brand, facts]);
 }
 
 const MENU_DEFINITIONS: MenuDefinition[] = [
@@ -2920,7 +3052,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
             { separator: true },
             {
                 label: "操作说明",
-                action: () => showToast("双击主机连接；连接进度与失败原因显示在标签页，可重试或编辑主机；右键主机打开菜单；文件 → 本地终端可打开 PowerShell / 命令提示符 / 系统 shell；拖动侧栏右缘调宽；顶部菜单可切换终端主题；文件 → 从 WindTerm 导入可批量迁移会话。"),
+                action: openHelpModal,
             },
             { label: "关于 Cove", action: () => { void showAboutDialog(); } },
         ],
@@ -2977,6 +3109,7 @@ initMenubar();
 initWindowControls();
 initWindTermWizard();
 initSettingsModal();
+initInfoModal();
 initNewTabButton();
 applyTheme(localStorage.getItem(THEME_STORAGE_KEY) ?? DEFAULT_THEME_ID, false);
 initSidebarResize();

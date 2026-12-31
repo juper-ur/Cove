@@ -106,8 +106,8 @@ if (-not $SkipChecks) {
     }
 }
 
-$exePath = Join-Path $PSScriptRoot 'bin\ssh-terminal.exe'
-$installerPath = Join-Path $PSScriptRoot 'bin\ssh-terminal-amd64-installer.exe'
+$exePath = Join-Path $PSScriptRoot 'bin\cove.exe'
+$installerPath = Join-Path $PSScriptRoot 'bin\cove-amd64-installer.exe'
 
 Invoke-NativeStep '构建应用（wails3 build）' { wails3 build }
 if (-not (Test-Path -LiteralPath $exePath)) {
@@ -139,13 +139,13 @@ if ($Install) {
                 throw "安装失败（退出码 $($installProc.ExitCode)）"
             }
             $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Cove'
-            $installedExe = Join-Path $installDir 'ssh-terminal.exe'
+            $installedExe = Join-Path $installDir 'cove.exe'
             if (-not (Test-Path -LiteralPath $installedExe)) {
                 throw "安装完成但未找到已安装程序：$installedExe"
             }
             $hashMatch = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
             if (-not $hashMatch) {
-                throw '安装后的 ssh-terminal.exe 与构建产物哈希不一致'
+                throw '安装后的 cove.exe 与构建产物哈希不一致'
             }
             Write-Host "安装成功：$installedExe（SHA256 与构建产物一致）" -ForegroundColor Green
         }

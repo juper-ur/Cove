@@ -3,7 +3,7 @@
 #
 # The lines below are called `modelines`. See `:help modeline`
 
-name: "ssh-terminal"
+name: "cove"
 arch: ${GOARCH}
 platform: "linux"
 version: "0.2.0"
@@ -17,12 +17,12 @@ license: "MIT"
 release: "1"
 
 contents:
-  - src: "./bin/ssh-terminal"
-    dst: "/usr/local/bin/ssh-terminal"
+  - src: "./bin/cove"
+    dst: "/usr/local/bin/cove"
   - src: "./build/appicon.png"
-    dst: "/usr/share/icons/hicolor/128x128/apps/ssh-terminal.png"
-  - src: "./build/linux/ssh-terminal.desktop"
-    dst: "/usr/share/applications/ssh-terminal.desktop"
+    dst: "/usr/share/icons/hicolor/128x128/apps/cove.png"
+  - src: "./build/linux/cove.desktop"
+    dst: "/usr/share/applications/cove.desktop"
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

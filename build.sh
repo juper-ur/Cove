@@ -76,19 +76,19 @@ if [ "$SKIP_CHECKS" -eq 0 ]; then
 fi
 
 step "构建应用（wails3 build）" wails3 build
-if [ ! -f bin/ssh-terminal ]; then
-    echo "构建完成但未找到产物: bin/ssh-terminal" >&2
+if [ ! -f bin/cove ]; then
+    echo "构建完成但未找到产物: bin/cove" >&2
     exit 1
 fi
-ls -lh bin/ssh-terminal
+ls -lh bin/cove
 
 if [ "$NO_PACKAGE" -eq 0 ]; then
     step "打包 .app（wails3 package）" wails3 package
-    if [ ! -d bin/ssh-terminal.app ]; then
-        echo "打包完成但未找到 bin/ssh-terminal.app" >&2
+    if [ ! -d bin/cove.app ]; then
+        echo "打包完成但未找到 bin/cove.app" >&2
         exit 1
     fi
-    du -sh bin/ssh-terminal.app
+    du -sh bin/cove.app
 fi
 
 if [ "$BUILD_DMG" -eq 1 ]; then
