@@ -57,6 +57,39 @@ wails3 package;
 
 产物位于 `bin/ssh-terminal.exe`（构建中间产物）与 `bin/ssh-terminal-amd64-installer.exe`（NSIS 安装包，内含 WebView2 bootstrapper）。安装包默认按当前用户安装到 `%LOCALAPPDATA%\Programs\SSH Terminal`，不触发 UAC，便于自动更新直接替换文件；如需机器级安装可执行 `wails3 package INSTALL_SCOPE=machine;`（更新时需要管理员权限）。
 
+## 一键构建脚本
+
+项目根目录的 `build.ps1` 会自动补齐 Git Bash POSIX 工具、PowerShell 与 NSIS 的 PATH，并使用用户级 `GOROOT`，按顺序执行前端类型检查、`go test`、`golangci-lint`、`wails3 build`、`wails3 package`，不修改用户或系统环境变量。
+
+```powershell
+# 完整检查 + 构建 + 打包安装包
+.\build.ps1;
+
+# 跳过检查，只构建和打包
+.\build.ps1 -SkipChecks;
+
+# 只构建可执行文件，不打包
+.\build.ps1 -NoPackage;
+
+# 构建打包后静默安装（需先退出运行中的应用）
+.\build.ps1 -Install;
+```
+
+如果习惯 `cmd.exe` 或需要双击运行，可使用同目录的 `build.bat`，它会以 `-ExecutionPolicy Bypass` 原样转发参数给 `build.ps1`（在 `cmd.exe` 中直接写 `build.bat -SkipChecks` 即可，不要带 PowerShell 的分隔分号）：
+
+```powershell
+.\build.bat -SkipChecks -NoPackage;
+```
+
+macOS 使用同目录的 `build.sh`（需要 macOS + Xcode Command Line Tools，首次执行前先 `chmod +x build.sh;`）：
+
+```bash
+./build.sh;           # 完整检查 + 构建 + 打包 .app
+./build.sh --dmg;     # 额外生成 .dmg
+./build.sh --skip-checks;
+./build.sh --no-package;
+```
+
 ## 跨平台兼容说明
 
 - 数据目录按平台隔离：Windows 为 `%APPDATA%\ssh-terminal`，macOS 为 `~/Library/Application Support/ssh-terminal`，Linux 为 `~/.config/ssh-terminal`，各平台配置互不共享。
