@@ -195,7 +195,7 @@ func openCredentialStore() (credStore domain.CredentialStore, cleanup func()) {
 func setupMenu(app *application.App, actions *appActions) {
 	menu := app.NewMenu()
 	fileMenu := menu.AddSubmenu("文件")
-	fileMenu.Add("新建终端窗口").SetAccelerator("Ctrl+N").OnClick(func(_ *application.Context) {
+	fileMenu.Add("新建终端窗口").SetAccelerator("CmdOrCtrl+N").OnClick(func(_ *application.Context) {
 		actions.OpenWindow()
 	})
 	fileMenu.AddSeparator()
@@ -203,7 +203,7 @@ func setupMenu(app *application.App, actions *appActions) {
 		actions.HideMainWindow()
 	})
 	fileMenu.AddSeparator()
-	fileMenu.Add("退出").SetAccelerator("Ctrl+Q").OnClick(func(_ *application.Context) {
+	fileMenu.Add("退出").SetAccelerator("CmdOrCtrl+Q").OnClick(func(_ *application.Context) {
 		actions.Quit()
 	})
 	app.Menu.Set(menu)

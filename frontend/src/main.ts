@@ -1,6 +1,7 @@
 import { Events, Window } from "@wailsio/runtime";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon, type ISearchOptions, type ISearchResultChangeEvent } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import * as Zmodem from "zmodem.js";
@@ -49,6 +50,8 @@ interface SessionView {
     statePanel: HTMLDivElement | null;
     term?: Terminal;
     fit?: FitAddon;
+    search?: SearchAddon;
+    searchResultsSub?: { dispose(): void };
     resizeObserver?: ResizeObserver;
     decoder: TextDecoder;
     sentry?: Zmodem.Sentry;
@@ -313,6 +316,9 @@ function applyTheme(id: string, persist: boolean): void {
             view.term.options.theme = preset.terminal;
         }
     }
+    if (isTerminalSearchOpen()) {
+        runTerminalSearch("next");
+    }
     if (persist) {
         settingsStore.update({ theme: preset.id });
         setStatus(`终端主题已切换：${preset.name}`);
@@ -424,6 +430,14 @@ const setScrollback = el<HTMLInputElement>("set-scrollback");
 const setCursorBlink = el<HTMLInputElement>("set-cursor-blink");
 const newTabBtn = el<HTMLButtonElement>("btn-new-tab");
 const newTabMenu = el<HTMLDivElement>("new-tab-menu");
+const searchBar = el<HTMLDivElement>("terminal-search");
+const searchInput = el<HTMLInputElement>("terminal-search-input");
+const searchCount = el<HTMLSpanElement>("terminal-search-count");
+const searchCaseBtn = el<HTMLButtonElement>("terminal-search-case");
+const searchRegexBtn = el<HTMLButtonElement>("terminal-search-regex");
+const searchPrevBtn = el<HTMLButtonElement>("terminal-search-prev");
+const searchNextBtn = el<HTMLButtonElement>("terminal-search-next");
+const searchCloseBtn = el<HTMLButtonElement>("terminal-search-close");
 let sftpPanel: SFTPPanel | null = null;
 
 function showToast(message: string): void {
@@ -614,6 +628,243 @@ function initSettingsModal(): void {
     });
 }
 
+// ---------- 终端内搜索 ----------
+
+const IS_MAC = /mac/i.test(navigator.platform || navigator.userAgent);
+const SEARCH_SHORTCUT_LABEL = IS_MAC ? "⌘F" : "Ctrl+Shift+F";
+const QUIT_SHORTCUT_LABEL = IS_MAC ? "⌘Q" : "Ctrl+Q";
+
+let searchCaseSensitive = false;
+let searchUseRegex = false;
+
+function isTerminalSearchOpen(): boolean {
+    return !searchBar.classList.contains("hidden");
+}
+
+function activeTerminalView(): SessionView | undefined {
+    if (activeID === null) {
+        return undefined;
+    }
+    const view = views.get(activeID);
+    return view?.term ? view : undefined;
+}
+
+function isTerminalSearchShortcut(event: KeyboardEvent): boolean {
+    if (event.altKey || event.key.toLowerCase() !== "f") {
+        return false;
+    }
+    if (event.ctrlKey && event.shiftKey && !event.metaKey) {
+        return true;
+    }
+    return IS_MAC && event.metaKey && !event.ctrlKey && !event.shiftKey;
+}
+
+function rgbaFromHex(color: string, alpha: number): string {
+    const match = /^#([0-9a-f]{6})$/i.exec(color.trim());
+    if (!match) {
+        return color;
+    }
+    const value = Number.parseInt(match[1], 16);
+    return `rgba(${(value >> 16) & 0xff}, ${(value >> 8) & 0xff}, ${value & 0xff}, ${alpha})`;
+}
+
+function terminalSearchOptions(incremental: boolean): ISearchOptions {
+    const preset = resolveTheme(activeThemeId);
+    const accent = preset.chrome.accent;
+    const accent2 = preset.chrome.accent2;
+    const activeColor = preset.terminal.yellow ?? accent2;
+    return {
+        caseSensitive: searchCaseSensitive,
+        regex: searchUseRegex,
+        incremental,
+        decorations: {
+            matchBackground: rgbaFromHex(accent, 0.28),
+            matchBorder: rgbaFromHex(accent2, 0.55),
+            matchOverviewRuler: accent,
+            activeMatchBackground: rgbaFromHex(activeColor, 0.5),
+            activeMatchBorder: activeColor,
+            activeMatchColorOverviewRuler: activeColor,
+        },
+    };
+}
+
+function clearTerminalSearchCount(): void {
+    searchCount.textContent = "";
+    searchCount.classList.remove("is-error");
+}
+
+function setTerminalSearchMessage(text: string, isError = false): void {
+    searchCount.textContent = text;
+    searchCount.classList.toggle("is-error", isError);
+}
+
+function updateTerminalSearchCount(result: ISearchResultChangeEvent): void {
+    if (searchInput.value === "") {
+        clearTerminalSearchCount();
+        return;
+    }
+    if (result.resultCount <= 0) {
+        setTerminalSearchMessage("无结果", true);
+        return;
+    }
+    if (result.resultIndex < 0) {
+        setTerminalSearchMessage(`${result.resultCount}+`);
+        return;
+    }
+    setTerminalSearchMessage(`${result.resultIndex + 1}/${result.resultCount}`);
+}
+
+function runTerminalSearch(direction: "next" | "previous", incremental = false): void {
+    if (!isTerminalSearchOpen()) {
+        return;
+    }
+    const addon = activeTerminalView()?.search;
+    if (!addon) {
+        clearTerminalSearchCount();
+        return;
+    }
+    const query = searchInput.value;
+    if (query === "") {
+        addon.clearDecorations();
+        clearTerminalSearchCount();
+        return;
+    }
+    try {
+        const options = terminalSearchOptions(incremental);
+        const found = direction === "next"
+            ? addon.findNext(query, options)
+            : addon.findPrevious(query, options);
+        if (!found) {
+            setTerminalSearchMessage("无结果", true);
+        }
+    } catch {
+        setTerminalSearchMessage(searchUseRegex ? "无效的正则" : "搜索失败", true);
+    }
+}
+
+function syncTerminalSearchToggles(): void {
+    searchCaseBtn.setAttribute("aria-pressed", String(searchCaseSensitive));
+    searchRegexBtn.setAttribute("aria-pressed", String(searchUseRegex));
+}
+
+function openTerminalSearch(): void {
+    if (!activeTerminalView()?.search) {
+        showToast("当前没有可搜索的终端");
+        return;
+    }
+    closeMenus();
+    hideContextMenu();
+    closeNewTabMenu();
+    if (isTerminalSearchOpen()) {
+        searchInput.focus();
+        searchInput.select();
+        return;
+    }
+    searchBar.classList.remove("hidden");
+    clearTerminalSearchCount();
+    searchInput.focus();
+    searchInput.select();
+    if (searchInput.value !== "") {
+        runTerminalSearch("next");
+    }
+}
+
+function closeTerminalSearch(focusTerminal = true): void {
+    if (!isTerminalSearchOpen()) {
+        return;
+    }
+    searchBar.classList.add("hidden");
+    searchInput.blur();
+    clearTerminalSearchCount();
+    const view = activeTerminalView();
+    view?.search?.clearDecorations();
+    if (focusTerminal) {
+        view?.term?.focus();
+    }
+}
+
+// 搜索栏是全局浮层：切换标签页时清除旧终端高亮，并把当前查询应用到新的活动终端。
+function syncTerminalSearchToActive(previousID: string | null): void {
+    if (!isTerminalSearchOpen()) {
+        return;
+    }
+    if (previousID !== null) {
+        views.get(previousID)?.search?.clearDecorations();
+    }
+    clearTerminalSearchCount();
+    if (!activeTerminalView()?.search) {
+        closeTerminalSearch(false);
+        return;
+    }
+    if (searchInput.value !== "") {
+        runTerminalSearch("next");
+    }
+}
+
+function initTerminalSearch(): void {
+    syncTerminalSearchToggles();
+    const rerunCurrentQuery = (): void => {
+        if (searchInput.value === "") {
+            activeTerminalView()?.search?.clearDecorations();
+            clearTerminalSearchCount();
+            return;
+        }
+        runTerminalSearch("next");
+    };
+
+    searchInput.addEventListener("input", () => {
+        if (searchInput.value === "") {
+            activeTerminalView()?.search?.clearDecorations();
+            clearTerminalSearchCount();
+            return;
+        }
+        runTerminalSearch("next", true);
+    });
+    searchInput.addEventListener("keydown", (event) => {
+        if (event.isComposing) {
+            return;
+        }
+        if (event.key === "Enter") {
+            event.preventDefault();
+            runTerminalSearch(event.shiftKey ? "previous" : "next");
+        }
+    });
+    searchCaseBtn.addEventListener("click", () => {
+        searchCaseSensitive = !searchCaseSensitive;
+        syncTerminalSearchToggles();
+        rerunCurrentQuery();
+        searchInput.focus();
+    });
+    searchRegexBtn.addEventListener("click", () => {
+        searchUseRegex = !searchUseRegex;
+        syncTerminalSearchToggles();
+        rerunCurrentQuery();
+        searchInput.focus();
+    });
+    searchPrevBtn.addEventListener("click", () => runTerminalSearch("previous"));
+    searchNextBtn.addEventListener("click", () => runTerminalSearch("next"));
+    searchCloseBtn.addEventListener("click", () => closeTerminalSearch());
+
+    // 捕获阶段拦截，避免 Ctrl+Shift+F / Cmd+F 被 xterm 当成终端输入或触发 WebView 查找。
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && isTerminalSearchOpen() && !document.querySelector(".modal:not(.hidden)")) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeTerminalSearch();
+            return;
+        }
+        if (!isTerminalSearchShortcut(event)) {
+            return;
+        }
+        if (document.querySelector(".modal:not(.hidden)")) {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        openTerminalSearch();
+    }, true);
+}
+
 // ---------- 标签栏「+」新建会话 ----------
 
 // 标签栏「+」与「文件」菜单共用的新建会话条目。
@@ -688,6 +939,7 @@ async function openLocalTerminal(shellID: string): Promise<void> {
 }
 
 function activateSession(id: string): void {
+    const previousID = activeID;
     activeID = id;
     for (const [key, view] of views) {
         const active = key === id;
@@ -706,6 +958,9 @@ function activateSession(id: string): void {
     }
     emptyState.classList.add("hidden");
     sftpPanel?.syncWithActiveSession();
+    if (previousID !== id) {
+        syncTerminalSearchToActive(previousID);
+    }
 }
 
 function removeSession(id: string): void {
@@ -714,6 +969,7 @@ function removeSession(id: string): void {
         return;
     }
     view.resizeObserver?.disconnect();
+    view.searchResultsSub?.dispose();
     view.term?.dispose();
     view.pane.remove();
     view.tab.remove();
@@ -731,6 +987,9 @@ function removeSession(id: string): void {
         }
     }
     sftpPanel?.syncWithActiveSession();
+    if (activeID === null && isTerminalSearchOpen()) {
+        closeTerminalSearch(false);
+    }
 }
 
 // 关闭标签页：已连接的会话通知后端断开；连接中或失败的标签页直接移除。
@@ -1324,6 +1583,14 @@ function mountTerminal(view: SessionView): void {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon());
+    const search = new SearchAddon({ highlightLimit: 5000 });
+    term.loadAddon(search);
+    view.search = search;
+    view.searchResultsSub = search.onDidChangeResults((result) => {
+        if (isTerminalSearchOpen() && activeTerminalView() === view) {
+            updateTerminalSearchCount(result);
+        }
+    });
     view.term = term;
     view.fit = fit;
     term.open(view.pane);
@@ -1371,6 +1638,12 @@ function mountTerminal(view: SessionView): void {
         void ConnectionService.Resize(info.id, term.cols, term.rows).catch(() => undefined);
         statusSize.textContent = `${term.cols} × ${term.rows}`;
         term.focus();
+        if (isTerminalSearchOpen()) {
+            clearTerminalSearchCount();
+            if (searchInput.value !== "") {
+                runTerminalSearch("next");
+            }
+        }
     }
 }
 
@@ -2373,6 +2646,7 @@ interface MenuEntry {
     disabled?: boolean;
     checked?: boolean;
     swatch?: string;
+    shortcut?: string;
     action?: () => void;
 }
 
@@ -2825,6 +3099,12 @@ function renderMenuEntries(dropdown: HTMLDivElement, entries: MenuEntry[]): void
         label.className = "menu-label";
         label.textContent = entry.label ?? "";
         item.appendChild(label);
+        if (entry.shortcut) {
+            const shortcut = document.createElement("span");
+            shortcut.className = "menu-shortcut";
+            shortcut.textContent = entry.shortcut;
+            item.appendChild(shortcut);
+        }
         item.addEventListener("click", (event) => {
             event.stopPropagation();
             if (item.disabled) {
@@ -2897,6 +3177,7 @@ function openHelpModal(): void {
         createInfoSection("界面与终端", [
             "顶部菜单可切换 8 套终端主题、收起/展开侧栏、恢复默认侧栏宽度；拖动侧栏右缘可调整宽度。",
             "「文件 → 设置」可调整终端字号、回滚缓冲区行数与光标闪烁，修改后立即作用于已打开的终端。",
+            "终端内搜索：Ctrl+Shift+F（macOS 也可用 ⌘F）打开搜索栏，支持区分大小写、正则、上一个/下一个与全部匹配高亮；Esc 关闭。",
             "本地终端支持 PowerShell、命令提示符（macOS / Linux 为系统 Shell），与 SSH 会话共用标签页和主题。",
             "「视图 → SFTP 文件传输」在右侧打开文件面板：浏览目录、上传下载、新建文件夹、重命名与删除（仅支持删除空目录）；面板跟随当前激活的 SSH 会话。",
             "文件传输：远端执行 rz 上传、sz 下载时，会弹出系统文件对话框完成 ZMODEM 传输。",
@@ -2983,6 +3264,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
             { separator: true },
             {
                 label: "退出",
+                shortcut: QUIT_SHORTCUT_LABEL,
                 action: () => {
                     void WindowService.Quit().catch((err: unknown) => showToast(formatError(err)));
                 },
@@ -3010,6 +3292,13 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
                 action: () => setSidebarCollapsed(!appRoot.classList.contains("sidebar-collapsed"), true),
             },
             { label: "恢复默认侧栏宽度", action: () => applySidebarWidth(SIDEBAR_DEFAULT, true) },
+            { separator: true },
+            {
+                label: "查找终端内容...",
+                shortcut: SEARCH_SHORTCUT_LABEL,
+                disabled: !activeTerminalView(),
+                action: openTerminalSearch,
+            },
             { separator: true },
             {
                 label: "SFTP 文件传输",
@@ -3124,6 +3413,7 @@ initMenubar();
 initWindowControls();
 initWindTermWizard();
 initSettingsModal();
+initTerminalSearch();
 initInfoModal();
 initNewTabButton();
 void refreshHosts();

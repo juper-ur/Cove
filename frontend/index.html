@@ -45,6 +45,15 @@
                         <p>点击标签栏「+」或「文件 → 新建连接」开始 SSH 会话，双击左侧已保存的主机，或打开本地终端（PowerShell / 命令提示符 / 系统 shell）。</p>
                         <p class="hint">首次连接未知主机时会弹窗展示 SHA256 指纹，确认后自动写入 known_hosts。</p>
                     </div>
+                    <div id="terminal-search" class="terminal-search hidden" role="search" aria-label="终端内搜索">
+                        <input id="terminal-search-input" class="terminal-search-input" type="text" placeholder="搜索终端内容" spellcheck="false" autocomplete="off" aria-label="搜索终端内容"/>
+                        <span id="terminal-search-count" class="terminal-search-count" aria-live="polite"></span>
+                        <button id="terminal-search-case" class="terminal-search-toggle" type="button" title="区分大小写" aria-label="区分大小写" aria-pressed="false">Aa</button>
+                        <button id="terminal-search-regex" class="terminal-search-toggle" type="button" title="正则表达式" aria-label="正则表达式" aria-pressed="false">.*</button>
+                        <button id="terminal-search-prev" class="terminal-search-btn" type="button" title="上一个匹配（Shift+Enter）" aria-label="上一个匹配">↑</button>
+                        <button id="terminal-search-next" class="terminal-search-btn" type="button" title="下一个匹配（Enter）" aria-label="下一个匹配">↓</button>
+                        <button id="terminal-search-close" class="terminal-search-btn" type="button" title="关闭搜索（Esc）" aria-label="关闭搜索">×</button>
+                    </div>
                 </div>
                 <aside id="sftp-panel" class="sftp-panel hidden" aria-label="SFTP 文件传输">
                     <div class="sftp-head">

@@ -112,6 +112,11 @@ body { --wails-draggable: no-drag; overflow: hidden; }
     border: 1px solid var(--border-strong);
 }
 .menu-label { flex: 1; white-space: nowrap; }
+.menu-shortcut {
+    margin-left: auto; white-space: nowrap;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px; color: var(--muted);
+}
 .menu-sep { height: 1px; background: var(--border); margin: 3px 4px; }
 
 /* 侧栏 */
@@ -297,6 +302,65 @@ body.resizing .sidebar { pointer-events: none; }
 .terminal-host { flex: 1; position: relative; min-height: 0; }
 .terminal-pane { position: absolute; inset: 0; padding: 10px 12px; display: none; }
 .terminal-pane.active { display: block; }
+
+/* 终端内搜索栏（浮层，跟随主题变量） */
+.terminal-search {
+    position: absolute; top: 10px; right: 18px; z-index: 30;
+    display: flex; align-items: center; gap: 4px;
+    max-width: calc(100% - 36px);
+    padding: 5px 6px;
+    background: var(--panel-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+.terminal-search-input {
+    flex: 1 1 200px; min-width: 80px; width: 200px;
+    padding: 4px 8px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+}
+.terminal-search-input::placeholder { color: var(--muted); }
+.terminal-search-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.terminal-search-count {
+    flex: 0 0 auto; min-width: 52px; text-align: center;
+    font-size: 11px; color: var(--muted); white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.terminal-search-count:empty { display: none; }
+.terminal-search-count.is-error { color: var(--danger); }
+.terminal-search-btn,
+.terminal-search-toggle {
+    flex: 0 0 auto; height: 24px; min-width: 24px; padding: 0 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; color: var(--muted);
+    border: 1px solid transparent; border-radius: 6px;
+    font-size: 12px; line-height: 1; cursor: pointer;
+}
+.terminal-search-toggle {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+}
+.terminal-search-btn:hover,
+.terminal-search-toggle:hover { background: rgba(255, 255, 255, 0.07); color: var(--text); }
+.terminal-search-toggle[aria-pressed="true"] {
+    color: var(--accent-text);
+    background: var(--accent-soft);
+    border-color: var(--accent);
+}
+.terminal-search-btn:focus-visible,
+.terminal-search-toggle:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(91, 140, 255, 0.25);
+}
 /* 连接中 / 连接失败的标签页内容区 */
 .terminal-pane.session-pending { padding: 0; overflow-y: auto; }
 .terminal-pane.session-pending.active {
@@ -650,4 +714,3 @@ body.resizing .sidebar { pointer-events: none; }
 .sftp-prompt-error { margin: 0; font-size: 11.5px; color: var(--danger); }
 .sftp-prompt-error.hidden { display: none; }
 .sftp-confirm-text { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--text); word-break: break-all; }
-
