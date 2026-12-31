@@ -17,8 +17,11 @@ const createNoWindow = 0x08000000
 func LaunchInstaller(installerPath, exePath string) error {
 	installDir := filepath.Dir(exePath)
 	// NSIS 的 /D 参数必须位于命令行末尾且不能加引号，因此安装目录放在最后。
-	if strings.ContainsAny(installDir, `&"^%`) {
-		return fmt.Errorf("安装目录包含不支持的字符: %s", installDir)
+	// 三个路径都会拼接到 cmd.exe 命令行，统一拒绝 cmd 元字符以避免命令注入。
+	for _, path := range []string{installDir, installerPath, exePath} {
+		if path == "" || strings.ContainsAny(path, `&"^%`) {
+			return fmt.Errorf("路径包含不支持的字符: %s", path)
+		}
 	}
 	script := `ping -n 3 127.0.0.1 >nul & "` + installerPath + `" /S /D=` + installDir +
 		` & start "" "` + exePath + `" & del /f /q "` + installerPath + `"`

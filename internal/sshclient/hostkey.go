@@ -78,6 +78,11 @@ func (c *CryptoConnector) TrustHostKey(
 	if err != nil {
 		return domain.HostKeyInfo{}, err
 	}
+	// 确认期间再次抓取密钥后必须核对指纹与用户确认时一致，
+	// 防止两次 TCP 连接期间服务端密钥被替换而写入未经确认的密钥。
+	if got := ssh.FingerprintSHA256(key); got != info.Fingerprint {
+		return domain.HostKeyInfo{}, errors.New("主机密钥在确认期间发生变化，已取消写入 known_hosts")
+	}
 	line := knownhosts.Line([]string{info.Address}, key)
 	knownHostsFile, err := c.ensureKnownHostsFile()
 	if err != nil {
