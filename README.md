@@ -147,7 +147,7 @@ macOS 使用同目录的 `build.sh`（需要 macOS + Xcode Command Line Tools，
 
 ## 安装包与自动更新
 
-- 更新只使用 NSIS 安装包（不依赖便携版）：`internal/update` 通过 GitHub Releases API 检查 `juper-ur/ssh-terminal` 的最新正式发布，仅匹配 `build/config.yml` 版本号对应的新版本。
+- 更新只使用 NSIS 安装包（不依赖便携版）：`internal/update` 通过 GitHub Releases API 检查 `juper-ur/Cove` 的最新正式发布，仅匹配 `build/config.yml` 版本号对应的新版本。
 - 启动 3 秒后会自动检查更新（也可在「帮助 → 检查更新」手动触发）；发现新版本时弹窗展示版本、安装包大小与更新说明，点「稍后提醒」会记住该版本不再自动提示。
 - 点击「立即更新」后：下载选中的 `*-Setup-*.exe` / `*installer*.exe` 附件到 `%TEMP%\ssh-terminal-update`，用 Release 中的 `SHA256SUMS` 校验 SHA256，校验通过后以 `/S` 静默运行安装包覆盖当前安装目录（`/D` 指向当前 exe 所在目录），随后自动重新启动应用。
 - 版本号需同时修改两处并保持一致：`build/config.yml` 的 `info.version` 与 `internal/update/version.go` 的 `Version`。

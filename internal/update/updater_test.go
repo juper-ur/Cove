@@ -32,7 +32,7 @@ func TestGitHubSourceLatestRelease(t *testing.T) {
 		},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/juper-ur/ssh-terminal/releases/latest" {
+		if r.URL.Path != "/repos/juper-ur/Cove/releases/latest" {
 			http.NotFound(w, r)
 			return
 		}
@@ -43,7 +43,7 @@ func TestGitHubSourceLatestRelease(t *testing.T) {
 	}))
 	defer server.Close()
 
-	source := newGitHubSourceWithBase("juper-ur/ssh-terminal", server.URL, server.Client())
+	source := newGitHubSourceWithBase("juper-ur/Cove", server.URL, server.Client())
 	release, err := source.LatestRelease(context.Background())
 	if err != nil {
 		t.Fatalf("LatestRelease: %v", err)
@@ -66,7 +66,7 @@ func TestGitHubSourceLatestReleaseNotFound(t *testing.T) {
 	}))
 	defer server.Close()
 
-	source := newGitHubSourceWithBase("juper-ur/ssh-terminal", server.URL, server.Client())
+	source := newGitHubSourceWithBase("juper-ur/Cove", server.URL, server.Client())
 	release, err := source.LatestRelease(context.Background())
 	if err != nil {
 		t.Fatalf("LatestRelease: %v", err)
@@ -85,7 +85,7 @@ func TestGitHubSourceDownloadProgress(t *testing.T) {
 	}))
 	defer server.Close()
 
-	source := newGitHubSourceWithBase("juper-ur/ssh-terminal", server.URL, server.Client())
+	source := newGitHubSourceWithBase("juper-ur/Cove", server.URL, server.Client())
 	var got strings.Builder
 	var calls int
 	var lastWritten, lastTotal int64

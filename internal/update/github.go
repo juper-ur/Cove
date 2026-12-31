@@ -14,7 +14,7 @@ import (
 
 const (
 	// DefaultRepository 是应用所在的 GitHub 仓库，Release 资产需包含安装包与 SHA256SUMS。
-	DefaultRepository = "juper-ur/ssh-terminal"
+	DefaultRepository = "juper-ur/Cove"
 	defaultAPIBase    = "https://api.github.com"
 	maxJSONBodySize   = 1 << 20
 	maxTextBodySize   = 1 << 20
