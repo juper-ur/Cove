@@ -1,6 +1,6 @@
 # SSH Terminal（Wails v3 + Go 1.26）
 
-Windows 桌面 SSH 终端客户端，Go 后端使用 `golang.org/x/crypto/ssh`，前端使用 `@xterm/xterm` + Vite + TypeScript，通过 Wails v3 服务绑定与类型化事件通信。
+跨平台桌面 SSH 终端客户端（Windows / macOS / Linux，当前在 Windows 上完整验证），Go 后端使用 `golang.org/x/crypto/ssh`，前端使用 `@xterm/xterm` + Vite + TypeScript，通过 Wails v3 服务绑定与类型化事件通信。
 
 ## 目录结构
 
@@ -56,6 +56,13 @@ wails3 package;
 ```
 
 产物位于 `bin/ssh-terminal.exe`（构建中间产物）与 `bin/ssh-terminal-amd64-installer.exe`（NSIS 安装包，内含 WebView2 bootstrapper）。安装包默认按当前用户安装到 `%LOCALAPPDATA%\Programs\SSH Terminal`，不触发 UAC，便于自动更新直接替换文件；如需机器级安装可执行 `wails3 package INSTALL_SCOPE=machine;`（更新时需要管理员权限）。
+
+## 跨平台兼容说明
+
+- 数据目录按平台隔离：Windows 为 `%APPDATA%\ssh-terminal`，macOS 为 `~/Library/Application Support/ssh-terminal`，Linux 为 `~/.config/ssh-terminal`，各平台配置互不共享。
+- 凭据保险库在 macOS 使用系统 Keychain、Linux 使用 Secret Service；旧版 DPAPI 回退存储与迁移逻辑仅 Windows 可用，其他平台在保险库不可用时会直接报错提示。
+- 应用内自动更新目前仅支持 Windows（NSIS 安装包）；macOS / Linux 上「检查更新」会提示前往 GitHub Releases 手动下载。
+- macOS 打包需在 macOS 上执行（Xcode Command Line Tools + CGO），使用 `build/darwin` 下的 Wails 任务生成 `.app` / `.dmg`；对外分发还需要 Developer ID 签名与公证。
 
 ## 界面操作
 

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,6 +29,11 @@ func (s *UpdateService) CurrentVersion() string {
 
 // Check 查询 GitHub Releases 是否存在可安装的新版本。
 func (s *UpdateService) Check() (domain.UpdateInfo, error) {
+	version := s.updater.CurrentVersion()
+	if !update.SupportsInAppUpdate {
+		return domain.UpdateInfo{CurrentVersion: version, LatestVersion: version},
+			errors.New("当前平台暂不支持应用内自动更新，请前往 GitHub Releases 手动下载安装包")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
 	defer cancel()
 	info, err := s.updater.Check(ctx)
@@ -39,6 +45,9 @@ func (s *UpdateService) Check() (domain.UpdateInfo, error) {
 
 // InstallLatest 在后台下载、校验并静默安装最新版本，进度通过 update:progress 事件推送。
 func (s *UpdateService) InstallLatest() error {
+	if !update.SupportsInAppUpdate {
+		return errors.New("当前平台暂不支持应用内自动更新，请前往 GitHub Releases 手动下载安装包")
+	}
 	if err := s.updater.StartInstall(); err != nil {
 		return fmt.Errorf("启动更新失败: %w", err)
 	}
