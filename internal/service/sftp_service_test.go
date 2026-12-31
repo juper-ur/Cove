@@ -71,7 +71,7 @@ func (f *fakeDialogs) ChooseSavePath(defaultName string) (string, error) {
 }
 func (f *fakeDialogs) ChooseOpenPaths() ([]string, error) { return f.openPaths, nil }
 
-func TestSFTPFileService_PathOperationsAndReuse(t *testing.T) {
+func TestSFTPFileService_OpenListUploadDownload(t *testing.T) {
 	client := &fakeSFTPClient{}
 	opener := &fakeOpener{client: client}
 	dialogs := &fakeDialogs{openPaths: []string{`C:\tmp\a.txt`}, savePath: `C:\tmp\out.txt`}
@@ -87,13 +87,6 @@ func TestSFTPFileService_PathOperationsAndReuse(t *testing.T) {
 	if opener.calls != 1 {
 		t.Fatalf("OpenSFTP calls = %d, want 1 (reuse per session)", opener.calls)
 	}
-	if err := svc.Mkdir("s1", "/home/demo", "logs"); err != nil || client.mkdirPath != "/home/demo/logs" {
-		t.Fatalf("Mkdir = %v, path = %q", err, client.mkdirPath)
-	}
-	if err := svc.Rename("s1", "/home/demo/a.txt", "b.txt"); err != nil ||
-		client.renameFrom != "/home/demo/a.txt" || client.renameTo != "/home/demo/b.txt" {
-		t.Fatalf("Rename = %v, %q -> %q", err, client.renameFrom, client.renameTo)
-	}
 	if _, err := svc.Upload("s1", "/home/demo"); err != nil || len(client.uploadNames) != 1 {
 		t.Fatalf("Upload = %v, %v", err, client.uploadNames)
 	}
@@ -103,6 +96,19 @@ func TestSFTPFileService_PathOperationsAndReuse(t *testing.T) {
 	}
 	if client.downloadOut != `/home/demo/a.txt->C:\tmp\out.txt` {
 		t.Fatalf("download mapping = %q", client.downloadOut)
+	}
+}
+
+func TestSFTPFileService_MutationsAndClose(t *testing.T) {
+	client := &fakeSFTPClient{}
+	svc := NewSFTPFileService(&fakeOpener{client: client}, &fakeDialogs{})
+
+	if err := svc.Mkdir("s1", "/home/demo", "logs"); err != nil || client.mkdirPath != "/home/demo/logs" {
+		t.Fatalf("Mkdir = %v, path = %q", err, client.mkdirPath)
+	}
+	if err := svc.Rename("s1", "/home/demo/a.txt", "b.txt"); err != nil ||
+		client.renameFrom != "/home/demo/a.txt" || client.renameTo != "/home/demo/b.txt" {
+		t.Fatalf("Rename = %v, %q -> %q", err, client.renameFrom, client.renameTo)
 	}
 	if err := svc.Delete("s1", "/home/demo/a.txt"); err != nil || client.deletedPath != "/home/demo/a.txt" {
 		t.Fatalf("Delete = %v, path = %q", err, client.deletedPath)

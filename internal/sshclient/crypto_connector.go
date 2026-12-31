@@ -307,7 +307,7 @@ func (c *cryptoConnection) OpenSFTP() (domain.SFTPClient, error) {
 	}
 	client, err := sftpclient.New(c.client)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("创建 SFTP 客户端失败: %w", err)
 	}
 	c.sftpClients = append(c.sftpClients, client)
 	return client, nil

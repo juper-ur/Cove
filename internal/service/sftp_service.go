@@ -42,7 +42,7 @@ func (s *SFTPFileService) Open(sessionID string) (string, error) {
 	}
 	dir, err := client.Getwd()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("获取远端当前目录失败: %w", err)
 	}
 	return dir, nil
 }
@@ -53,7 +53,11 @@ func (s *SFTPFileService) List(sessionID, remotePath string) ([]domain.SFTPEntry
 	if err != nil {
 		return nil, err
 	}
-	return client.List(remotePath)
+	entries, err := client.List(remotePath)
+	if err != nil {
+		return nil, fmt.Errorf("读取远端目录失败: %w", err)
+	}
+	return entries, nil
 }
 
 // Upload 弹出本地多选对话框，把所选文件上传到远端目录，返回已上传的文件名。
@@ -100,7 +104,7 @@ func (s *SFTPFileService) Download(sessionID, remotePath string) (string, error)
 		return "", nil
 	}
 	if err := client.Download(remotePath, localPath); err != nil {
-		return "", err
+		return "", fmt.Errorf("下载远端文件失败: %w", err)
 	}
 	return localPath, nil
 }
@@ -114,7 +118,10 @@ func (s *SFTPFileService) Mkdir(sessionID, parentPath, name string) error {
 	if err != nil {
 		return err
 	}
-	return client.Mkdir(path.Join(parentPath, name))
+	if err := client.Mkdir(path.Join(parentPath, name)); err != nil {
+		return fmt.Errorf("创建远端目录失败: %w", err)
+	}
+	return nil
 }
 
 // Rename 将远端条目重命名为同一目录下的新名称。
@@ -129,7 +136,10 @@ func (s *SFTPFileService) Rename(sessionID, remotePath, newName string) error {
 	if err != nil {
 		return err
 	}
-	return client.Rename(remotePath, path.Join(path.Dir(remotePath), newName))
+	if err := client.Rename(remotePath, path.Join(path.Dir(remotePath), newName)); err != nil {
+		return fmt.Errorf("重命名远端条目失败: %w", err)
+	}
+	return nil
 }
 
 // Delete 删除远端文件、符号链接或空目录。
@@ -142,7 +152,10 @@ func (s *SFTPFileService) Delete(sessionID, remotePath string) error {
 	if err != nil {
 		return err
 	}
-	return client.Delete(remotePath)
+	if err := client.Delete(remotePath); err != nil {
+		return fmt.Errorf("删除远端条目失败: %w", err)
+	}
+	return nil
 }
 
 // Close 关闭并移除指定会话的 SFTP 通道。
@@ -156,7 +169,10 @@ func (s *SFTPFileService) Close(sessionID string) error {
 	if !ok {
 		return nil
 	}
-	return client.Close()
+	if err := client.Close(); err != nil {
+		return fmt.Errorf("关闭 SFTP 通道失败: %w", err)
+	}
+	return nil
 }
 
 func (s *SFTPFileService) clientFor(sessionID string) (domain.SFTPClient, error) {
@@ -170,7 +186,7 @@ func (s *SFTPFileService) clientFor(sessionID string) (domain.SFTPClient, error)
 	}
 	client, err := s.manager.OpenSFTP(sessionID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("获取 SFTP 通道失败: %w", err)
 	}
 	s.clients[sessionID] = client
 	return client, nil
@@ -181,7 +197,7 @@ func validateEntryName(name string) error {
 		return errors.New("名称不能为空")
 	}
 	if name == "." || name == ".." {
-		return errors.New("名称不能为 . 或 ..")
+		return errors.New("名称不能为单点或双点目录")
 	}
 	if strings.ContainsAny(name, "/\\\x00") {
 		return errors.New("名称不能包含路径分隔符")

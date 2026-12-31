@@ -573,11 +573,11 @@ export class SFTPPanel {
     }
 
     private setToolbarEnabled(enabled: boolean, interactive = true): void {
-        const usable = enabled;
+        const usable = enabled && interactive;
         this.refreshBtn.disabled = !usable;
         this.uploadBtn.disabled = !usable;
         this.mkdirBtn.disabled = !usable;
-        this.upBtn.disabled = !usable || !interactive;
+        this.upBtn.disabled = !usable;
         this.pathInput.disabled = !usable;
     }
 
@@ -621,6 +621,9 @@ export class SFTPPanel {
         }
         this.requireEl<HTMLButtonElement>("sftp-prompt-ok").addEventListener("click", () => this.submitPrompt());
         this.promptInput.addEventListener("keydown", (event) => {
+            if (event.isComposing) {
+                return;
+            }
             if (event.key === "Enter") {
                 event.preventDefault();
                 this.submitPrompt();

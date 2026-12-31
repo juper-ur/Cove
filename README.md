@@ -126,7 +126,7 @@ macOS 使用同目录的 `build.sh`（需要 macOS + Xcode Command Line Tools，
 - 勾选「记住口令」后，口令与私钥口令存入凭据保险库：随机数据密钥（DEK）保存在 Windows 凭据管理器（`go-keyring`，服务名 `cove-vault`），凭据用 AES-256-GCM 加密后写入同目录 `vault.db`（SQLite，纯 Go 驱动），AAD 绑定主机 ID，密文被挪用到其他条目会解密失败；打开应用时自动清零内存中的 DEK 与临时明文缓冲。升级自旧版时若新服务名下没有密钥，会自动从旧服务名 `ssh-terminal-vault` 复制 DEK（旧条目保留作备份）。
 - 升级自旧版时，启动会自动把旧 `credentials.json`（DPAPI）中的条目迁移到 `vault.db`，成功后旧文件改名为 `credentials.json.migrated` 备份；旧版以 `ssh-terminal-credentials-v1:` 熵标签加密的 DPAPI 密文仍可解密；若系统钥匙串不可用则回退到旧 DPAPI 存储并在日志中告警。
 - 双击已保存主机时自动从保险库读取解密并直连；删除主机配置会同步清除对应密文；未勾选「记住口令」时口令仅存在于内存，不落盘。
-- 当前支持口令与本地私钥（含带口令私钥）认证、30 秒 SSH keepalive；SSH agent 转发与 SFTP 留待后续迭代。
+- 当前支持口令与本地私钥（含带口令私钥）认证、30 秒 SSH keepalive；SSH agent 转发、端口转发与跳板机留待后续迭代。
 
 ## 从 WindTerm 导入
 
@@ -158,6 +158,17 @@ macOS 使用同目录的 `build.sh`（需要 macOS + Xcode Command Line Tools，
   4. 推送 tag（如 `v0.2.0`）并在 GitHub 创建正式 Release（不要勾选 Draft 或 Pre-release），上传 `Cove-Setup-x.y.z.exe` 与 `SHA256SUMS` 两个附件。
 - 发布缺少 `SHA256SUMS` 或安装包内找不到对应校验记录时，更新会直接取消并提示原因，不会安装未校验的包。
 
+## SFTP 文件传输
+
+入口：「视图 → SFTP 文件传输」在右侧打开文件面板，面板跟随当前激活的 SSH 会话；切换到本地终端标签页时面板显示占位提示。
+
+- 直接复用当前终端会话的底层 SSH 连接打开 SFTP 子系统通道，不重复认证；标签页关闭或会话断开时通道随之释放。
+- 打开时显示远端登录用户的工作目录，支持双击进入文件夹、`↑` 返回上级、在路径框输入路径回车跳转、刷新目录。
+- 上传：点击「上传文件」弹出系统多选对话框，将所选文件上传到当前远端目录，同名文件覆盖。
+- 下载：点击文件行内「下载」或双击文件，弹出系统保存对话框，保存到所选本地路径。
+- 管理：新建文件夹、重命名、删除；删除支持普通文件、符号链接与**空目录**，非空目录会被拒绝并提示先清空（不做递归删除，避免误删整棵目录树）。
+- 前提：远端启用 SFTP 子系统（OpenSSH 默认启用 `sftp-server`）；已知限制：暂不支持目录上传/下载、断点续传与传输进度条。
+
 ## 文件传输（ZMODEM：rz / sz）
 
 - 终端输出改为 base64 原始字节通道，前端经 `zmodem.js` 的 `Sentry` 分流：普通文本交给 xterm.js（UTF-8 流式解码），ZMODEM 协议字节交给会话处理，回包通过 `ConnectionService.SendInputBytes` 按会话串行写入远端 PTY，保证二进制帧不被破坏且严格保序。
@@ -166,4 +177,4 @@ macOS 使用同目录的 `build.sh`（需要 macOS + Xcode Command Line Tools，
 - 远端执行 `sz <文件>`（从服务器下载）：逐个文件弹出系统保存对话框，接收完成后写入所选路径。
 - 同名文件覆盖由远端 `rz` 决定：需覆盖请执行 `rz -y`（或 `rz -bye`），否则 `lrzsz` 会把新文件重命名为 `文件名.0` 而不覆盖；也可在服务器 `~/.bashrc` 中加 `alias rz='rz -y'` 一劳永逸。客户端始终按原始文件名发送，远端跳过时前端会提示「远端跳过了 <文件名>」。
 - 前提：远端 Linux 需安装 `lrzsz`（`yum install -y lrzsz;` 或 `apt install -y lrzsz;`）；`lrzsz` 不支持 tmux，请在普通 SSH 会话中执行；若远端使用 `rz -e` 等变体仍兼容。
-- 已知限制：下载文件先完整缓存在内存再写盘，超大文件建议改用 SFTP（后续迭代）。
+- 已知限制：下载文件先完整缓存在内存再写盘，超大文件建议改用 SFTP 文件面板。
