@@ -413,6 +413,16 @@ function showToast(message: string): void {
     toastTimer = setTimeout(() => toast.classList.add("hidden"), 8000);
 }
 
+// Wails 绑定返回的 RuntimeError 是 Error 子类，直接 formatError(err) 会带上
+// "RuntimeError: " 前缀；统一提取 message，避免错误提示出现内部类名前缀。
+function formatError(err: unknown): string {
+    if (err instanceof Error) {
+        const message = err.message.trim();
+        return message === "" ? (err.name || "未知错误") : message;
+    }
+    return formatError(err);
+}
+
 function setStatus(text: string): void {
     statusText.textContent = text;
 }
@@ -661,8 +671,8 @@ async function openLocalTerminal(shellID: string): Promise<void> {
         setStatus("正在打开本地终端 ...");
         await LocalTerminalService.OpenTerminal(shellID);
     } catch (err) {
-        showToast(String(err));
-        setStatus(`打开本地终端失败：${String(err)}`);
+        showToast(formatError(err));
+        setStatus(`打开本地终端失败：${formatError(err)}`);
     }
 }
 
@@ -734,7 +744,7 @@ function queueBinaryInput(sessionID: string, octets: Uint8Array | number[]): voi
     const next = previous
         .then(() => ConnectionService.SendInputBytes(sessionID, payload))
         .catch((err: unknown) => {
-            showToast(`发送 ZMODEM 数据失败：${String(err)}`);
+            showToast(`发送 ZMODEM 数据失败：${formatError(err)}`);
         });
     binarySendQueues.set(sessionID, next);
 }
@@ -955,8 +965,8 @@ async function pickFilesToSend(view: SessionView, session: Zmodem.Session): Prom
         // 使用 Wails 原生文件选择对话框，避免 WebView2 拦截脚本触发的 input.click()。
         selected = (await FileService.OpenFiles()) ?? [];
     } catch (err) {
-        showToast(`打开文件选择框失败：${String(err)}`);
-        setStatus(`打开文件选择框失败：${String(err)}`);
+        showToast(`打开文件选择框失败：${formatError(err)}`);
+        setStatus(`打开文件选择框失败：${formatError(err)}`);
         selected = [];
     }
     if (selected.length === 0) {
@@ -1027,7 +1037,7 @@ async function sendFilesWithZmodem(view: SessionView, session: Zmodem.Session, f
             // 会话可能已经结束，忽略重复中止。
         }
         setStatus("ZMODEM 上传失败");
-        showToast(`ZMODEM 上传失败：${String(err)}`);
+        showToast(`ZMODEM 上传失败：${formatError(err)}`);
     }
 }
 
@@ -1049,7 +1059,7 @@ async function handleZmodemOffer(offer: Zmodem.Offer, name: string, size: number
     try {
         savePath = await FileService.ChooseSavePath(name);
     } catch (err) {
-        showToast(`选择保存路径失败：${String(err)}`);
+        showToast(`选择保存路径失败：${formatError(err)}`);
         offer.skip();
         return;
     }
@@ -1080,7 +1090,7 @@ async function handleZmodemOffer(offer: Zmodem.Offer, name: string, size: number
         setStatus(`已接收 ${name}`);
     } catch (err) {
         setStatus("ZMODEM 接收失败");
-        showToast(`ZMODEM 接收失败：${String(err)}`);
+        showToast(`ZMODEM 接收失败：${formatError(err)}`);
     }
 }
 
@@ -1118,7 +1128,7 @@ function createSessionView(info: SessionInfo): SessionView {
     tab.addEventListener("click", () => activateSession(info.id));
     close.addEventListener("click", (event) => {
         event.stopPropagation();
-        void ConnectionService.Disconnect(info.id).catch((err: unknown) => showToast(String(err)));
+        void ConnectionService.Disconnect(info.id).catch((err: unknown) => showToast(formatError(err)));
     });
     tabBar.appendChild(tab);
 
@@ -1137,7 +1147,7 @@ function createSessionView(info: SessionInfo): SessionView {
     // 输入经 Wails 绑定转发到 Go 侧 PTY；输出由 terminal:output 事件驱动。
     term.onData((data) => {
         trackCommandInput(view, data);
-        void ConnectionService.SendInput(info.id, data).catch((err: unknown) => showToast(String(err)));
+        void ConnectionService.SendInput(info.id, data).catch((err: unknown) => showToast(formatError(err)));
     });
     // 所有终端输出先经过 Sentry：普通文本交给 xterm，ZMODEM 启动序列触发文件传输。
     view.sentry = new Zmodem.Sentry({
@@ -1222,7 +1232,7 @@ async function deleteHost(profile: HostProfile): Promise<void> {
         await refreshHosts();
         setStatus(`已删除主机 ${profile.name || profile.host}`);
     } catch (err) {
-        showToast(String(err));
+        showToast(formatError(err));
     }
 }
 
@@ -1261,6 +1271,18 @@ function showHostContextMenu(profile: HostProfile, x: number, y: number): void {
     contextMenu.style.top = `${top}px`;
 }
 
+// 判断连接失败是否与凭据有关（口令错误、私钥需要口令等），仅这类错误
+// 才需要弹出表单让用户补录；网络超时等错误直接提示，避免误以为自动连接失效。
+function isCredentialError(message: string): boolean {
+    const lower = message.toLowerCase();
+    return lower.includes("authenticate")
+        || lower.includes("认证")
+        || lower.includes("口令为空")
+        || lower.includes("passphrase")
+        || lower.includes("解析私钥")
+        || lower.includes("私钥口令");
+}
+
 async function connectSavedProfile(profile: HostProfile): Promise<void> {
     let hasStored = false;
     try {
@@ -1268,8 +1290,9 @@ async function connectSavedProfile(profile: HostProfile): Promise<void> {
     } catch {
         hasStored = false;
     }
-    if (!hasStored) {
-        // 尚未记住口令：双击弹出预填表单聚焦口令框，一次输入后可勾选记住。
+    // 口令认证且未记住口令时必须先补录；私钥认证即使没有保存口令，
+    // 也可以直接尝试用本机私钥文件连接（加密私钥失败时再弹出表单补录口令）。
+    if (!hasStored && profile.authMethod !== AuthMethod.AuthPrivateKey) {
         openHostModal(profile, true, true);
         return;
     }
@@ -1277,8 +1300,12 @@ async function connectSavedProfile(profile: HostProfile): Promise<void> {
         // Go 侧在参数为空时自动从加密凭据存储读取口令。
         await performConnect(profile, profile.id, "", "");
     } catch (err) {
-        showToast(String(err));
-        openHostModal(profile, true, true);
+        const message = formatError(err);
+        showToast(message);
+        setStatus(`连接失败：${message}`);
+        if (isCredentialError(message)) {
+            openHostModal(profile, true, true);
+        }
     }
 }
 
@@ -1467,7 +1494,7 @@ async function refreshHosts(): Promise<void> {
         renderGroupOptions(profilesCache);
         renderHosts(profilesCache);
     } catch (err) {
-        showToast(String(err));
+        showToast(formatError(err));
     }
 }
 
@@ -1494,7 +1521,7 @@ async function persistCredential(profileID: string, password: string, passphrase
             await ConnectionService.DeleteCredentials(profileID);
         }
     } catch (err) {
-        showToast(`保存加密凭据失败：${String(err)}`);
+        showToast(`保存加密凭据失败：${formatError(err)}`);
     }
 }
 
@@ -1511,7 +1538,7 @@ async function saveProfileOnly(): Promise<void> {
         closeModal();
         setStatus(`已保存主机 ${profile.name || profile.host}（未连接）`);
     } catch (err) {
-        showToast(String(err));
+        showToast(formatError(err));
     }
 }
 
@@ -1595,8 +1622,8 @@ form.addEventListener("submit", async (event) => {
         fPassphrase.value = "";
         closeModal();
     } catch (err) {
-        showToast(String(err));
-        setStatus(`连接失败：${String(err)}`);
+        showToast(formatError(err));
+        setStatus(`连接失败：${formatError(err)}`);
         // 信任弹窗确认后连接失败时重新打开表单，方便修正口令或主机参数。
         modal.classList.remove("hidden");
     }
@@ -1782,7 +1809,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
         setStatus(`发现新版本 v${info.latestVersion}`);
     } catch (err) {
         if (manual) {
-            showToast(`检查更新失败：${String(err)}`);
+            showToast(`检查更新失败：${formatError(err)}`);
             setStatus("检查更新失败");
         }
     } finally {
@@ -1804,8 +1831,8 @@ async function startUpdateInstall(): Promise<void> {
     } catch (err) {
         installingUpdate = false;
         setUpdateButtonsEnabled(true);
-        updateProgressText.textContent = `启动更新失败：${String(err)}`;
-        showToast(`启动更新失败：${String(err)}`);
+        updateProgressText.textContent = `启动更新失败：${formatError(err)}`;
+        showToast(`启动更新失败：${formatError(err)}`);
     }
 }
 
@@ -2057,7 +2084,7 @@ async function scanWindTermFolder(folder: string): Promise<void> {
         windTermSelected = new Set<string>();
         el<HTMLSpanElement>("wt-status").textContent = "扫描失败";
         updateWindTermActionState();
-        showToast(String(err));
+        showToast(formatError(err));
     }
 }
 
@@ -2071,7 +2098,7 @@ async function chooseWindTermFolder(): Promise<void> {
         el<HTMLButtonElement>("wt-rescan").disabled = false;
         await scanWindTermFolder(folder);
     } catch (err) {
-        showToast(String(err));
+        showToast(formatError(err));
     }
 }
 
@@ -2195,7 +2222,7 @@ async function runWindTermImport(): Promise<void> {
         setWindTermBusy(false);
         importBtn.disabled = windTermSelected.size === 0;
         el<HTMLSpanElement>("wt-status").textContent = "导入失败";
-        showToast(String(err));
+        showToast(formatError(err));
     }
 }
 
@@ -2250,13 +2277,13 @@ async function syncWindowMaximiseState(): Promise<void> {
 
 function initWindowControls(): void {
     el<HTMLButtonElement>("btn-win-min").addEventListener("click", () => {
-        void Window.Minimise().catch((err: unknown) => showToast(String(err)));
+        void Window.Minimise().catch((err: unknown) => showToast(formatError(err)));
     });
     el<HTMLButtonElement>("btn-win-max").addEventListener("click", () => {
-        void Window.ToggleMaximise().then(syncWindowMaximiseState).catch((err: unknown) => showToast(String(err)));
+        void Window.ToggleMaximise().then(syncWindowMaximiseState).catch((err: unknown) => showToast(formatError(err)));
     });
     el<HTMLButtonElement>("btn-win-close").addEventListener("click", () => {
-        void Window.Close().catch((err: unknown) => showToast(String(err)));
+        void Window.Close().catch((err: unknown) => showToast(formatError(err)));
     });
     // 标题栏空白区域双击切换最大化，按钮等交互控件上不触发。
     el<HTMLElement>("menubar").addEventListener("dblclick", (event) => {
@@ -2264,7 +2291,7 @@ function initWindowControls(): void {
         if (target?.closest("button")) {
             return;
         }
-        void Window.ToggleMaximise().then(syncWindowMaximiseState).catch((err: unknown) => showToast(String(err)));
+        void Window.ToggleMaximise().then(syncWindowMaximiseState).catch((err: unknown) => showToast(formatError(err)));
     });
     window.addEventListener("resize", () => { void syncWindowMaximiseState(); });
     void syncWindowMaximiseState();
@@ -2336,7 +2363,7 @@ function disconnectActiveSession(): void {
     if (activeID === null) {
         return;
     }
-    void ConnectionService.Disconnect(activeID).catch((err: unknown) => showToast(String(err)));
+    void ConnectionService.Disconnect(activeID).catch((err: unknown) => showToast(formatError(err)));
 }
 
 async function showAboutDialog(): Promise<void> {
@@ -2362,14 +2389,14 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
             {
                 label: "隐藏到托盘",
                 action: () => {
-                    void WindowService.HideMainWindow().catch((err: unknown) => showToast(String(err)));
+                    void WindowService.HideMainWindow().catch((err: unknown) => showToast(formatError(err)));
                 },
             },
             { separator: true },
             {
                 label: "退出",
                 action: () => {
-                    void WindowService.Quit().catch((err: unknown) => showToast(String(err)));
+                    void WindowService.Quit().catch((err: unknown) => showToast(formatError(err)));
                 },
             },
         ],
@@ -2383,7 +2410,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
                 label: "断开全部会话",
                 disabled: views.size === 0,
                 action: () => {
-                    void ConnectionService.DisconnectAll().catch((err: unknown) => showToast(String(err)));
+                    void ConnectionService.DisconnectAll().catch((err: unknown) => showToast(formatError(err)));
                 },
             },
         ],

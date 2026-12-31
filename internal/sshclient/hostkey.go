@@ -112,7 +112,7 @@ func (c *CryptoConnector) fetchHostKey(ctx context.Context, addr string) (ssh.Pu
 	dialer := net.Dialer{Timeout: c.timeout}
 	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return nil, formatDialError(addr, err)
 	}
 	defer func() { _ = rawConn.Close() }()
 	if err := rawConn.SetDeadline(time.Now().Add(c.timeout)); err != nil {

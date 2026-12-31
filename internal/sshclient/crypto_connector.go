@@ -109,7 +109,7 @@ func (c *CryptoConnector) dialSSHClient(
 	dialer := net.Dialer{Timeout: c.timeout}
 	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return nil, formatDialError(addr, err)
 	}
 	// 握手阶段单独设置截止时间，避免服务端无响应时永久阻塞；
 	// 握手完成后清除该截止时间，长连接不受此限制。
@@ -204,6 +204,16 @@ func buildAuthMethods(profile *domain.HostProfile, cred domain.Credential) ([]ss
 	default:
 		return nil, domain.ErrInvalidProfile
 	}
+}
+
+// formatDialError 把底层网络错误转换为更易理解的连接错误提示。
+// 超时是最常见场景，单独给出中文说明；其他错误保留原始原因便于排查。
+func formatDialError(addr string, err error) error {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return fmt.Errorf("连接 %s 超时，请检查主机地址、端口或网络是否可达", addr)
+	}
+	return fmt.Errorf("连接 %s 失败: %w", addr, err)
 }
 
 // ensureKnownHostsFile 确保 known_hosts 文件存在，避免 knownhosts.New 因文件缺失而报错。
