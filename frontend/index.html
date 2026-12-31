@@ -35,12 +35,13 @@
         <main class="workspace">
             <div id="tab-bar" class="tab-bar">
                 <button id="btn-sidebar-toggle" class="tab-toggle" type="button" title="收起侧栏">☰</button>
+                <button id="btn-new-tab" class="tab-add" type="button" title="新建会话" aria-label="新建会话" aria-haspopup="true" aria-expanded="false">+</button>
             </div>
             <div id="terminal-host" class="terminal-host">
                 <div id="empty-state" class="empty-state">
                     <div class="empty-icon" aria-hidden="true">&gt;_</div>
-                    <h2>连接到 Linux 服务器</h2>
-                    <p>点击「文件 → 新建连接」开始 SSH 会话，或在左侧双击已保存的主机。</p>
+                    <h2>连接到 Linux 服务器或打开本地终端</h2>
+                    <p>点击标签栏「+」或「文件 → 新建连接」开始 SSH 会话，双击左侧已保存的主机，或打开本地终端（PowerShell / 命令提示符 / 系统 shell）。</p>
                     <p class="hint">首次连接未知主机时会弹窗展示 SHA256 指纹，确认后自动写入 known_hosts。</p>
                 </div>
             </div>
@@ -121,7 +122,7 @@
             </label>
             <label class="checkbox-row">
                 <input id="f-remember" type="checkbox"/>
-                <span>记住口令（Windows DPAPI 加密保存，仅当前 Windows 用户可解密）</span>
+                <span>记住口令（加密保存在本机凭据保险库，仅当前系统用户可解密）</span>
             </label>
             <p class="hint-text">勾选「保存主机配置」后点「连接」将保存并立即发起连接；「仅保存」只写入主机列表，不会连接。</p>
             <div class="modal-actions">
@@ -266,7 +267,44 @@
     </div>
 </div>
 
+<div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="设置">
+    <div class="modal-card">
+        <div class="modal-head">
+            <div>
+                <h3>设置</h3>
+                <p class="modal-sub">终端显示与交互选项，保存后立即生效并保存在本机</p>
+            </div>
+            <button id="btn-close-settings" class="btn btn-icon" type="button" aria-label="关闭">×</button>
+        </div>
+        <div class="form">
+            <div class="form-section">
+                <div class="section-title">终端</div>
+                <div class="row grid-2">
+                    <div>
+                        <label for="set-font-size">字号（10–24）</label>
+                        <input id="set-font-size" type="number" min="10" max="24" step="1"/>
+                    </div>
+                    <div>
+                        <label for="set-scrollback">回滚缓冲区行数（1000–50000）</label>
+                        <input id="set-scrollback" type="number" min="1000" max="50000" step="1000"/>
+                    </div>
+                </div>
+                <label class="checkbox-row">
+                    <input id="set-cursor-blink" type="checkbox"/>
+                    <span>光标闪烁</span>
+                </label>
+            </div>
+            <p class="hint-text">修改字号后当前终端会立即重新适配行列数。</p>
+            <div class="modal-actions">
+                <button id="btn-settings-cancel" class="btn" type="button">取消</button>
+                <button id="btn-settings-save" class="btn btn-primary" type="button">保存</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div id="context-menu" class="context-menu hidden" role="menu"></div>
+<div id="new-tab-menu" class="menu-dropdown tab-add-menu hidden" role="menu"></div>
 <div id="toast" class="toast hidden" role="status"></div>
 
 <script type="module" src="/src/main.js"></script>

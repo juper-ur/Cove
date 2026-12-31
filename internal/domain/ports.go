@@ -12,6 +12,7 @@ var (
 	ErrSessionNotFound     = errors.New("会话不存在")
 	ErrInvalidTerminalSize = errors.New("终端尺寸超出允许范围")
 	ErrCredentialNotFound  = errors.New("凭据不存在")
+	ErrLocalShellNotFound  = errors.New("本地终端类型不可用")
 )
 
 // ProfileRepository 负责主机配置的持久化，隔离存储细节。
@@ -39,6 +40,13 @@ type Connector interface {
 type HostKeyInspector interface {
 	InspectHostKey(ctx context.Context, profile *HostProfile) (HostKeyInfo, error)
 	TrustHostKey(ctx context.Context, profile *HostProfile) (HostKeyInfo, error)
+}
+
+// LocalShellConnector 启动本机伪终端 shell 并转发输出。
+// onExit 在子进程自然退出后回调一次，用于让会话管理器清理会话并通知前端。
+type LocalShellConnector interface {
+	AvailableShells() []LocalShell
+	Start(ctx context.Context, shellID string, onOutput func([]byte), onExit func(error)) (SSHConnection, error)
 }
 
 // CredentialStore 负责加密保存与读取连接口令，隔离 DPAPI 等平台细节。

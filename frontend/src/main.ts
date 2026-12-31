@@ -7,15 +7,18 @@ import * as Zmodem from "zmodem.js";
 
 import * as ConnectionService from "../bindings/ssh-terminal/internal/service/connectionservice.js";
 import * as FileService from "../bindings/ssh-terminal/internal/service/fileservice.js";
+import * as LocalTerminalService from "../bindings/ssh-terminal/internal/service/localterminalservice.js";
 import * as ProfileService from "../bindings/ssh-terminal/internal/service/profileservice.js";
 import * as UpdateService from "../bindings/ssh-terminal/internal/service/updateservice.js";
 import * as WindTermService from "../bindings/ssh-terminal/internal/service/windtermservice.js";
 import * as WindowService from "../bindings/ssh-terminal/internal/service/windowservice.js";
 import {
     AuthMethod,
+    SessionKind,
     UpdateStage,
     type HostKeyInfo,
     type HostProfile,
+    type LocalShell,
     type SessionInfo,
     type TerminalOutput,
     type UpdateInfo,
@@ -296,8 +299,47 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let editingID = "";
 let skipSaveOnConnect = false;
 let profilesCache: HostProfile[] = [];
+// 本机可用 shell 列表（PowerShell、cmd、zsh 等），由 Go 侧按平台探测。
+let localShells: LocalShell[] = [];
 // 记录用户手动展开的文件夹路径；文件夹默认收起，刷新或重连后保持展开状态。
 const expandedGroups = new Set<string>();
+
+// ---------- 终端设置（字号 / 回滚缓冲区 / 光标闪烁） ----------
+
+interface TerminalSettings {
+    fontSize: number;
+    scrollback: number;
+    cursorBlink: boolean;
+}
+
+const SETTINGS_STORAGE_KEY = "ssh-terminal.settings";
+const DEFAULT_SETTINGS: TerminalSettings = { fontSize: 14, scrollback: 5000, cursorBlink: true };
+
+function clampInt(value: number, min: number, max: number, fallback: number): number {
+    if (!Number.isFinite(value)) {
+        return fallback;
+    }
+    return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function loadTerminalSettings(): TerminalSettings {
+    try {
+        const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+        if (!raw) {
+            return { ...DEFAULT_SETTINGS };
+        }
+        const parsed = JSON.parse(raw) as Partial<TerminalSettings>;
+        return {
+            fontSize: clampInt(Number(parsed.fontSize), 10, 24, DEFAULT_SETTINGS.fontSize),
+            scrollback: clampInt(Number(parsed.scrollback), 1000, 50000, DEFAULT_SETTINGS.scrollback),
+            cursorBlink: typeof parsed.cursorBlink === "boolean" ? parsed.cursorBlink : DEFAULT_SETTINGS.cursorBlink,
+        };
+    } catch {
+        return { ...DEFAULT_SETTINGS };
+    }
+}
+
+let terminalSettings: TerminalSettings = loadTerminalSettings();
 
 function el<T extends HTMLElement>(id: string): T {
     const node = document.getElementById(id);
@@ -357,6 +399,12 @@ const fRemember = el<HTMLInputElement>("f-remember");
 const rowPassword = el<HTMLDivElement>("row-password");
 const rowKey = el<HTMLDivElement>("row-key");
 const rowPassphrase = el<HTMLDivElement>("row-passphrase");
+const settingsModal = el<HTMLDivElement>("settings-modal");
+const setFontSize = el<HTMLInputElement>("set-font-size");
+const setScrollback = el<HTMLInputElement>("set-scrollback");
+const setCursorBlink = el<HTMLInputElement>("set-cursor-blink");
+const newTabBtn = el<HTMLButtonElement>("btn-new-tab");
+const newTabMenu = el<HTMLDivElement>("new-tab-menu");
 
 function showToast(message: string): void {
     toast.textContent = message;
@@ -370,6 +418,9 @@ function setStatus(text: string): void {
 }
 
 function formatConnection(info: SessionInfo): string {
+    if (info.kind === SessionKind.SessionKindLocal) {
+        return `本地 · ${info.name}`;
+    }
     if (!info.host) {
         return "";
     }
@@ -489,6 +540,130 @@ function openModal(): void {
 
 function closeModal(): void {
     modal.classList.add("hidden");
+}
+
+// ---------- 设置弹窗 ----------
+
+function openSettingsModal(): void {
+    setFontSize.value = String(terminalSettings.fontSize);
+    setScrollback.value = String(terminalSettings.scrollback);
+    setCursorBlink.checked = terminalSettings.cursorBlink;
+    settingsModal.classList.remove("hidden");
+    setFontSize.focus();
+}
+
+function closeSettingsModal(): void {
+    settingsModal.classList.add("hidden");
+}
+
+function saveTerminalSettings(): void {
+    terminalSettings = {
+        fontSize: clampInt(Number(setFontSize.value), 10, 24, terminalSettings.fontSize),
+        scrollback: clampInt(Number(setScrollback.value), 1000, 50000, terminalSettings.scrollback),
+        cursorBlink: setCursorBlink.checked,
+    };
+    try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(terminalSettings));
+    } catch {
+        // localStorage 不可用时设置仅在本次会话生效。
+    }
+    for (const view of views.values()) {
+        view.term.options.fontSize = terminalSettings.fontSize;
+        view.term.options.cursorBlink = terminalSettings.cursorBlink;
+        view.term.options.scrollback = terminalSettings.scrollback;
+    }
+    const activeView = activeID ? views.get(activeID) : undefined;
+    if (activeView) {
+        activeView.fit.fit();
+        void ConnectionService.Resize(activeView.info.id, activeView.term.cols, activeView.term.rows).catch(() => undefined);
+        statusSize.textContent = `${activeView.term.cols} × ${activeView.term.rows}`;
+    }
+    closeSettingsModal();
+    showToast("设置已保存");
+}
+
+function initSettingsModal(): void {
+    el<HTMLButtonElement>("btn-close-settings").addEventListener("click", closeSettingsModal);
+    el<HTMLButtonElement>("btn-settings-cancel").addEventListener("click", closeSettingsModal);
+    el<HTMLButtonElement>("btn-settings-save").addEventListener("click", saveTerminalSettings);
+    settingsModal.addEventListener("click", (event) => {
+        if (event.target === settingsModal) {
+            closeSettingsModal();
+        }
+    });
+}
+
+// ---------- 标签栏「+」新建会话 ----------
+
+// 标签栏「+」与「文件」菜单共用的新建会话条目。
+function newSessionEntries(): MenuEntry[] {
+    const entries: MenuEntry[] = [{ label: "新建连接", action: openModal }];
+    if (localShells.length > 0) {
+        for (const shell of localShells) {
+            entries.push({
+                label: `本地终端：${shell.name}`,
+                action: () => { void openLocalTerminal(shell.id); },
+            });
+        }
+    } else {
+        entries.push({ label: "本地终端（未检测到可用 Shell）", disabled: true });
+    }
+    return entries;
+}
+
+function closeNewTabMenu(): void {
+    newTabMenu.classList.add("hidden");
+    newTabBtn.setAttribute("aria-expanded", "false");
+}
+
+function positionNewTabMenu(): void {
+    const rect = newTabBtn.getBoundingClientRect();
+    newTabMenu.style.left = `${Math.round(rect.left)}px`;
+    newTabMenu.style.top = `${Math.round(rect.bottom + 6)}px`;
+}
+
+function toggleNewTabMenu(): void {
+    if (!newTabMenu.classList.contains("hidden")) {
+        closeNewTabMenu();
+        return;
+    }
+    closeMenus();
+    hideContextMenu();
+    renderMenuEntries(newTabMenu, newSessionEntries());
+    positionNewTabMenu();
+    newTabMenu.classList.remove("hidden");
+    newTabBtn.setAttribute("aria-expanded", "true");
+}
+
+function initNewTabButton(): void {
+    newTabBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleNewTabMenu();
+    });
+}
+
+async function loadLocalShells(): Promise<void> {
+    try {
+        localShells = (await LocalTerminalService.AvailableShells()) ?? [];
+    } catch {
+        // 探测失败时本地终端菜单显示为不可用，不影响 SSH 功能。
+        localShells = [];
+    }
+    // 若菜单在探测完成前已打开，刷新条目避免一直显示「未检测到可用 Shell」。
+    if (!newTabMenu.classList.contains("hidden")) {
+        renderMenuEntries(newTabMenu, newSessionEntries());
+        positionNewTabMenu();
+    }
+}
+
+async function openLocalTerminal(shellID: string): Promise<void> {
+    try {
+        setStatus("正在打开本地终端 ...");
+        await LocalTerminalService.OpenTerminal(shellID);
+    } catch (err) {
+        showToast(String(err));
+        setStatus(`打开本地终端失败：${String(err)}`);
+    }
 }
 
 function activateSession(id: string): void {
@@ -911,10 +1086,11 @@ async function handleZmodemOffer(offer: Zmodem.Offer, name: string, size: number
 
 function createSessionView(info: SessionInfo): SessionView {
     const term = new Terminal({
-        cursorBlink: true,
+        cursorBlink: terminalSettings.cursorBlink,
         fontFamily: "Cascadia Mono, Consolas, 'Courier New', monospace",
-        fontSize: 14,
+        fontSize: terminalSettings.fontSize,
         lineHeight: 1.2,
+        scrollback: terminalSettings.scrollback,
         theme: currentTerminalTheme(),
     });
     const fit = new FitAddon();
@@ -1098,7 +1274,7 @@ async function connectSavedProfile(profile: HostProfile): Promise<void> {
         return;
     }
     try {
-        // Go 侧在参数为空时自动从 DPAPI 加密存储读取口令。
+        // Go 侧在参数为空时自动从加密凭据存储读取口令。
         await performConnect(profile, profile.id, "", "");
     } catch (err) {
         showToast(String(err));
@@ -1445,6 +1621,9 @@ document.addEventListener("click", (event) => {
     if (!target || !menubar.contains(target)) {
         closeMenus();
     }
+    if (!target || !newTabMenu.contains(target)) {
+        closeNewTabMenu();
+    }
 });
 document.addEventListener("contextmenu", (event) => {
     const target = event.target as HTMLElement | null;
@@ -1452,22 +1631,28 @@ document.addEventListener("contextmenu", (event) => {
         hideContextMenu();
     }
     closeMenus();
+    closeNewTabMenu();
 });
 document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
         hideContextMenu();
         closeMenus();
+        closeNewTabMenu();
         if (!updateModal.classList.contains("hidden")) {
             closeUpdateModal();
         }
         if (!el<HTMLDivElement>("windterm-modal").classList.contains("hidden")) {
             closeWindTermModal();
         }
+        if (!settingsModal.classList.contains("hidden")) {
+            closeSettingsModal();
+        }
     }
 });
 window.addEventListener("blur", () => {
     hideContextMenu();
     closeMenus();
+    closeNewTabMenu();
 });
 
 Events.On(EventNames.TerminalOutput, (event) => {
@@ -1487,7 +1672,9 @@ Events.On(EventNames.SessionState, (event) => {
         if (!views.has(info.id)) {
             createSessionView(info);
         }
-        setStatus(`会话 ${info.name} 已连接`);
+        setStatus(info.kind === SessionKind.SessionKindLocal
+            ? `本地终端 ${info.name} 已打开`
+            : `会话 ${info.name} 已连接`);
         return;
     }
     if (info.state === "failed") {
@@ -2047,7 +2234,7 @@ function initWindTermWizard(): void {
     });
 }
 
-// ---------- 自定义标题栏窗口控制 ----------
+// ---------- 无边框窗口控制（窗口拖拽已禁用，仅保留控制按钮与双击最大化） ----------
 
 async function syncWindowMaximiseState(): Promise<void> {
     const btn = el<HTMLButtonElement>("btn-win-max");
@@ -2071,7 +2258,7 @@ function initWindowControls(): void {
     el<HTMLButtonElement>("btn-win-close").addEventListener("click", () => {
         void Window.Close().catch((err: unknown) => showToast(String(err)));
     });
-    // 标题栏空白区域（含品牌区）双击切换最大化，按钮等交互控件上不触发。
+    // 标题栏空白区域双击切换最大化，按钮等交互控件上不触发。
     el<HTMLElement>("menubar").addEventListener("dblclick", (event) => {
         const target = event.target as HTMLElement | null;
         if (target?.closest("button")) {
@@ -2082,6 +2269,8 @@ function initWindowControls(): void {
     window.addEventListener("resize", () => { void syncWindowMaximiseState(); });
     void syncWindowMaximiseState();
 }
+
+// ---------- 菜单栏 ----------
 
 interface MenuDefinition {
     id: string;
@@ -2136,6 +2325,7 @@ function renderMenuEntries(dropdown: HTMLDivElement, entries: MenuEntry[]): void
                 return;
             }
             closeMenus();
+            closeNewTabMenu();
             entry.action?.();
         });
         dropdown.appendChild(item);
@@ -2165,14 +2355,10 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
         id: "file",
         label: "文件",
         entries: () => [
-            { label: "新建连接", action: openModal },
+            ...newSessionEntries(),
+            { separator: true },
             { label: "从 WindTerm 导入...", action: openWindTermModal },
-            {
-                label: "新窗口",
-                action: () => {
-                    void WindowService.OpenWindow().catch((err: unknown) => showToast(String(err)));
-                },
-            },
+            { label: "设置...", action: openSettingsModal },
             {
                 label: "隐藏到托盘",
                 action: () => {
@@ -2231,7 +2417,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
             { separator: true },
             {
                 label: "操作说明",
-                action: () => showToast("双击主机连接；右键主机打开菜单；拖动侧栏右缘调宽；顶部菜单可切换终端主题；文件 → 从 WindTerm 导入可批量迁移会话。"),
+                action: () => showToast("双击主机连接；右键主机打开菜单；文件 → 本地终端可打开 PowerShell / 命令提示符 / 系统 shell；拖动侧栏右缘调宽；顶部菜单可切换终端主题；文件 → 从 WindTerm 导入可批量迁移会话。"),
             },
             { label: "关于 SSH Terminal", action: () => { void showAboutDialog(); } },
         ],
@@ -2240,6 +2426,7 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
 
 function openMenu(def: MenuDefinition, root: HTMLDivElement, trigger: HTMLButtonElement, dropdown: HTMLDivElement): void {
     closeMenus();
+    closeNewTabMenu();
     openMenuID = def.id;
     renderMenuEntries(dropdown, def.entries());
     root.classList.add("open");
@@ -2286,9 +2473,12 @@ Events.On(EventNames.UpdateProgress, (event) => {
 initMenubar();
 initWindowControls();
 initWindTermWizard();
+initSettingsModal();
+initNewTabButton();
 applyTheme(localStorage.getItem(THEME_STORAGE_KEY) ?? DEFAULT_THEME_ID, false);
 initSidebarResize();
 void refreshHosts();
+void loadLocalShells();
 setStatus("就绪");
 // 启动后延迟自动检查更新，避免与首屏初始化、SSH 连接抢占资源。
 setTimeout(() => {

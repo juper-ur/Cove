@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"ssh-terminal/internal/domain"
 )
@@ -51,16 +53,27 @@ func (f *fakeConnector) Connect(
 }
 
 type fakePublisher struct {
+	mu      sync.Mutex
 	outputs []domain.TerminalOutput
 	states  []domain.SessionInfo
 }
 
 func (f *fakePublisher) PublishOutput(output domain.TerminalOutput) {
+	f.mu.Lock()
 	f.outputs = append(f.outputs, output)
+	f.mu.Unlock()
 }
 
 func (f *fakePublisher) PublishState(info *domain.SessionInfo) {
+	f.mu.Lock()
 	f.states = append(f.states, *info)
+	f.mu.Unlock()
+}
+
+func (f *fakePublisher) stateSnapshot() []domain.SessionInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]domain.SessionInfo(nil), f.states...)
 }
 
 func TestManager_Lifecycle(t *testing.T) {
@@ -141,5 +154,135 @@ func TestManager_ConnectFailurePublishesState(t *testing.T) {
 	last := publisher.states[len(publisher.states)-1]
 	if last.State != domain.StateFailed {
 		t.Fatalf("expected failed state, got %s", last.State)
+	}
+}
+
+type fakeLocalConnector struct {
+	shells   []domain.LocalShell
+	conn     *fakeConnection
+	onOutput func([]byte)
+	onExit   func(error)
+	fail     error
+}
+
+func (f *fakeLocalConnector) AvailableShells() []domain.LocalShell {
+	return f.shells
+}
+
+func (f *fakeLocalConnector) Start(
+	_ context.Context,
+	_ string,
+	onOutput func([]byte),
+	onExit func(error),
+) (domain.SSHConnection, error) {
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	f.onOutput = onOutput
+	f.onExit = onExit
+	return f.conn, nil
+}
+
+func TestManager_ConnectLocal(t *testing.T) {
+	conn := &fakeConnection{}
+	local := &fakeLocalConnector{
+		shells: []domain.LocalShell{{ID: "powershell", Name: "PowerShell"}},
+		conn:   conn,
+	}
+	publisher := &fakePublisher{}
+	manager := NewManager(&fakeConnector{}, publisher)
+	manager.SetLocalConnector(local)
+
+	info, err := manager.ConnectLocal("powershell")
+	if err != nil {
+		t.Fatalf("ConnectLocal: %v", err)
+	}
+	if info.Kind != domain.SessionKindLocal || info.Name != "PowerShell" || info.State != domain.StateActive {
+		t.Fatalf("unexpected session info: %+v", info)
+	}
+	if len(manager.LocalShells()) != 1 {
+		t.Fatalf("expected 1 local shell, got %d", len(manager.LocalShells()))
+	}
+
+	local.onOutput([]byte("hi"))
+	publisher.mu.Lock()
+	outputs := append([]domain.TerminalOutput(nil), publisher.outputs...)
+	publisher.mu.Unlock()
+	if len(outputs) != 1 || outputs[0].Data != "aGk=" {
+		t.Fatalf("local output not published as base64: %+v", outputs)
+	}
+	if err := manager.SendInput(info.ID, "dir\n"); err != nil {
+		t.Fatalf("SendInput: %v", err)
+	}
+	if string(conn.writes) != "dir\n" {
+		t.Fatalf("unexpected input: %q", conn.writes)
+	}
+	if err := manager.Disconnect(info.ID); err != nil {
+		t.Fatalf("Disconnect: %v", err)
+	}
+	if !conn.closed {
+		t.Fatal("local connection was not closed")
+	}
+	if len(manager.List()) != 0 {
+		t.Fatal("local session was not removed")
+	}
+}
+
+func TestManager_ConnectLocalUnknownShell(t *testing.T) {
+	local := &fakeLocalConnector{shells: []domain.LocalShell{{ID: "cmd", Name: "命令提示符"}}}
+	manager := NewManager(&fakeConnector{}, &fakePublisher{})
+	manager.SetLocalConnector(local)
+	if _, err := manager.ConnectLocal("powershell"); !errors.Is(err, domain.ErrLocalShellNotFound) {
+		t.Fatalf("expected ErrLocalShellNotFound, got %v", err)
+	}
+}
+
+func TestManager_ConnectLocalFailurePublishesState(t *testing.T) {
+	local := &fakeLocalConnector{
+		shells: []domain.LocalShell{{ID: "cmd", Name: "命令提示符"}},
+		fail:   errors.New("conpty unavailable"),
+	}
+	publisher := &fakePublisher{}
+	manager := NewManager(&fakeConnector{}, publisher)
+	manager.SetLocalConnector(local)
+	if _, err := manager.ConnectLocal("cmd"); err == nil {
+		t.Fatal("expected local start error")
+	}
+	states := publisher.stateSnapshot()
+	last := states[len(states)-1]
+	if last.State != domain.StateFailed {
+		t.Fatalf("expected failed state, got %s", last.State)
+	}
+}
+
+func TestManager_LocalExitPublishesDisconnected(t *testing.T) {
+	conn := &fakeConnection{}
+	local := &fakeLocalConnector{
+		shells: []domain.LocalShell{{ID: "cmd", Name: "命令提示符"}},
+		conn:   conn,
+	}
+	publisher := &fakePublisher{}
+	manager := NewManager(&fakeConnector{}, publisher)
+	manager.SetLocalConnector(local)
+
+	info, err := manager.ConnectLocal("cmd")
+	if err != nil {
+		t.Fatalf("ConnectLocal: %v", err)
+	}
+	local.onExit(nil)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		states := publisher.stateSnapshot()
+		if len(states) > 0 && states[len(states)-1].State == domain.StateDisconnected {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for disconnected state: %+v", states)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(manager.List()) != 0 {
+		t.Fatalf("session %s was not removed after exit", info.ID)
 	}
 }

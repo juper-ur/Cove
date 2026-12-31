@@ -70,10 +70,27 @@ const (
 	StateFailed SessionState = "failed"
 )
 
+// SessionKind 区分远程 SSH 会话与本地伪终端会话。
+type SessionKind string
+
+const (
+	// SessionKindSSH 表示远程 SSH 会话。
+	SessionKindSSH SessionKind = "ssh"
+	// SessionKindLocal 表示本机 shell 的本地终端会话。
+	SessionKindLocal SessionKind = "local"
+)
+
+// LocalShell 描述一种可用本机 shell，用于向前端提供菜单项。
+type LocalShell struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // SessionInfo 是面向前端的会话状态快照。
 type SessionInfo struct {
 	ID        string       `json:"id"`
 	ProfileID string       `json:"profileId"`
+	Kind      SessionKind  `json:"kind"`
 	Name      string       `json:"name"`
 	Host      string       `json:"host,omitempty"`
 	Port      int          `json:"port,omitempty"`

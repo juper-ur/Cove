@@ -26,10 +26,11 @@ type entry struct {
 // Manager 协调 SSH 连接器与事件发布器，同时维护会话表。
 // 所有对会话表的访问都由 mu 保护；外部 I/O 在锁外执行，避免阻塞其他会话。
 type Manager struct {
-	mu        sync.RWMutex
-	connector domain.Connector
-	publisher domain.Publisher
-	sessions  map[string]*entry
+	mu             sync.RWMutex
+	connector      domain.Connector
+	localConnector domain.LocalShellConnector
+	publisher      domain.Publisher
+	sessions       map[string]*entry
 }
 
 // NewManager 创建会话管理器。
@@ -39,6 +40,13 @@ func NewManager(connector domain.Connector, publisher domain.Publisher) *Manager
 		publisher: publisher,
 		sessions:  make(map[string]*entry),
 	}
+}
+
+// SetLocalConnector 注入本地 shell 连接器；未注入时本地终端功能不可用。
+func (m *Manager) SetLocalConnector(localConnector domain.LocalShellConnector) {
+	m.mu.Lock()
+	m.localConnector = localConnector
+	m.mu.Unlock()
 }
 
 // Connect 建立一个新会话，并按「connecting → active/failed」发布状态变更。
@@ -58,6 +66,7 @@ func (m *Manager) Connect(profile *domain.HostProfile, cred domain.Credential) (
 	info := domain.SessionInfo{
 		ID:        id,
 		ProfileID: profile.ID,
+		Kind:      domain.SessionKindSSH,
 		Name:      name,
 		Host:      profile.Host,
 		Port:      profile.Port,
@@ -88,6 +97,107 @@ func (m *Manager) Connect(profile *domain.HostProfile, cred domain.Credential) (
 	m.mu.Unlock()
 	m.publishState(&info)
 	return info, nil
+}
+
+// LocalShells 返回当前可用的本地 shell 列表。
+func (m *Manager) LocalShells() []domain.LocalShell {
+	m.mu.RLock()
+	connector := m.localConnector
+	m.mu.RUnlock()
+	if connector == nil {
+		return []domain.LocalShell{}
+	}
+	return connector.AvailableShells()
+}
+
+// ConnectLocal 打开一个本地终端会话，事件流与 SSH 会话一致。
+// 子进程自然退出后由退出回调发布 disconnected 并清理会话。
+func (m *Manager) ConnectLocal(shellID string) (domain.SessionInfo, error) {
+	m.mu.RLock()
+	connector := m.localConnector
+	m.mu.RUnlock()
+	if connector == nil {
+		return domain.SessionInfo{}, fmt.Errorf("本地终端不可用: %w", domain.ErrLocalShellNotFound)
+	}
+	shell, ok := findLocalShell(connector.AvailableShells(), shellID)
+	if !ok {
+		return domain.SessionInfo{}, domain.ErrLocalShellNotFound
+	}
+	id, err := newSessionID()
+	if err != nil {
+		return domain.SessionInfo{}, err
+	}
+	info := domain.SessionInfo{
+		ID:    id,
+		Kind:  domain.SessionKindLocal,
+		Name:  shell.Name,
+		State: domain.StateConnecting,
+	}
+	m.publishState(&info)
+
+	// 使用带缓冲的退出通道：即使 shell 启动后立即退出，也能在会话注册完成后
+	// 按序处理退出事件，避免状态事件乱序。
+	exitCh := make(chan error, 1)
+	conn, err := connector.Start(
+		context.Background(),
+		shellID,
+		func(data []byte) {
+			m.publishOutput(domain.TerminalOutput{
+				SessionID: id,
+				Data:      base64.StdEncoding.EncodeToString(data),
+			})
+		},
+		func(exitErr error) {
+			exitCh <- exitErr
+		},
+	)
+	if err != nil {
+		info.State = domain.StateFailed
+		info.Message = err.Error()
+		m.publishState(&info)
+		return info, fmt.Errorf("启动本地终端失败: %w", err)
+	}
+
+	info.State = domain.StateActive
+	m.mu.Lock()
+	m.sessions[id] = &entry{info: info, conn: conn}
+	m.mu.Unlock()
+	m.publishState(&info)
+
+	go func() {
+		exitErr := <-exitCh
+		m.handleLocalExit(id, exitErr)
+	}()
+	return info, nil
+}
+
+// handleLocalExit 处理本地 shell 自然退出：摘除会话、发布断开状态并释放连接。
+func (m *Manager) handleLocalExit(id string, exitErr error) {
+	m.mu.Lock()
+	item, ok := m.sessions[id]
+	if !ok {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.sessions, id)
+	info := item.info
+	info.State = domain.StateDisconnected
+	if exitErr != nil {
+		info.Message = exitErr.Error()
+	}
+	m.mu.Unlock()
+
+	m.publishState(&info)
+	_ = item.conn.Close()
+}
+
+func findLocalShell(shells []domain.LocalShell, id string) (domain.LocalShell, bool) {
+	for _, shell := range shells {
+		if shell.ID == id {
+			return shell, true
+		}
+	}
+	return domain.LocalShell{}, false
 }
 
 // SendInput 将会话输入转发到远端 PTY。

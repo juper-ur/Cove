@@ -9,6 +9,7 @@ import (
 
 	"ssh-terminal/internal/adapter"
 	"ssh-terminal/internal/domain"
+	"ssh-terminal/internal/localterm"
 	"ssh-terminal/internal/security"
 	"ssh-terminal/internal/service"
 	"ssh-terminal/internal/session"
@@ -40,6 +41,7 @@ func (a *appActions) OpenWindow() {
 		Width:            1100,
 		Height:           700,
 		Frameless:        true,
+		DisableResize:    true,
 		BackgroundColour: application.NewRGB(15, 17, 24),
 		URL:              "/",
 	})
@@ -73,11 +75,13 @@ func main() {
 	publisher := &adapter.WailsPublisher{}
 	connector := sshclient.NewCryptoConnector()
 	manager := session.NewManager(connector, publisher)
+	manager.SetLocalConnector(localterm.NewConnector())
 	actions := &appActions{}
 
 	fileDialogs := adapter.NewWailsFileDialogs(nil)
 	profileService := service.NewProfileService(repo, creds)
 	connectionService := service.NewConnectionService(manager, repo, connector, creds)
+	localTerminalService := service.NewLocalTerminalService(manager)
 	windowService := service.NewWindowService(actions)
 	fileService := service.NewFileService(fileDialogs)
 	windtermService := service.NewWindTermService(windterm.NewImporter(repo, creds), fileDialogs)
@@ -103,6 +107,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(profileService),
 			application.NewService(connectionService),
+			application.NewService(localTerminalService),
 			application.NewService(windowService),
 			application.NewService(fileService),
 			application.NewService(updateService),
@@ -124,6 +129,7 @@ func main() {
 		MinWidth:         800,
 		MinHeight:        500,
 		Frameless:        true,
+		DisableResize:    true,
 		BackgroundColour: application.NewRGB(15, 17, 24),
 		URL:              "/",
 	})
