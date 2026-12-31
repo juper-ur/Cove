@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cove macOS 一键构建脚本。
-# 自动执行：前端类型检查 -> Go 测试 -> golangci-lint -> wails3 build -> wails3 package（.app），
+# 自动执行：前端依赖安装 -> Wails 绑定生成 -> 前端类型检查/构建 -> Go 测试 -> golangci-lint -> wails3 build -> wails3 package（.app），
 # 可选 --dmg 生成磁盘映像。需要 macOS + Xcode Command Line Tools。
 set -euo pipefail
 
@@ -65,7 +65,13 @@ step() {
 if [ "$SKIP_CHECKS" -eq 0 ]; then
     (
         cd frontend
+        step "安装前端依赖（npm install）" npm install
+    )
+    step "生成 Wails 绑定（wails3 generate bindings）" wails3 generate bindings -clean=true -ts -i
+    (
+        cd frontend
         step "前端类型检查（npx tsc --noEmit）" npx tsc --noEmit
+        step "构建前端资源（npm run build）" npm run build
     )
     step "后端单元测试（go test）" go test . ./internal/...
     if command -v golangci-lint >/dev/null 2>&1; then
