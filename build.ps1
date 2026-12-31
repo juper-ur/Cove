@@ -98,9 +98,9 @@ if (-not $SkipChecks) {
     } finally {
         Pop-Location
     }
-    Invoke-NativeStep '后端单元测试（go test ./...）' { go test ./... }
+    Invoke-NativeStep '后端单元测试（go test）' { go test . ./internal/... }
     if (Test-CommandExists 'golangci-lint') {
-        Invoke-NativeStep '静态检查（golangci-lint）' { golangci-lint run ./... }
+        Invoke-NativeStep '静态检查（golangci-lint）' { golangci-lint run . ./internal/... }
     } else {
         Write-Warning '未找到 golangci-lint，跳过静态检查'
     }

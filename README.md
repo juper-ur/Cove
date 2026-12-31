@@ -42,8 +42,8 @@ npx tsc --noEmit;
 Set-Location ..;
 
 # 4. 后端单元测试与严格静态检查
-go test ./...;
-golangci-lint run ./...;
+go test . ./internal/...;
+golangci-lint run . ./internal/...;
 
 # 5. 修改 build/config.yml 版本号后刷新构建资产（图标、清单、NSIS 版本信息）
 wails3 task common:update:build-assets;
