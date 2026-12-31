@@ -286,3 +286,63 @@ func TestManager_LocalExitPublishesDisconnected(t *testing.T) {
 		t.Fatalf("session %s was not removed after exit", info.ID)
 	}
 }
+
+type stubSFTPClient struct {
+	domain.SFTPClient
+}
+
+type sftpCapableConnection struct {
+	*fakeConnection
+	opens  int
+	client domain.SFTPClient
+}
+
+func (c *sftpCapableConnection) OpenSFTP() (domain.SFTPClient, error) {
+	c.opens++
+	return c.client, nil
+}
+
+type singleConnector struct {
+	conn domain.SSHConnection
+}
+
+func (c *singleConnector) Connect(
+	_ context.Context,
+	_ *domain.HostProfile,
+	_ domain.Credential,
+	_ func([]byte),
+) (domain.SSHConnection, error) {
+	return c.conn, nil
+}
+
+func TestManager_OpenSFTPCachesClientPerSession(t *testing.T) {
+	client := &stubSFTPClient{}
+	conn := &sftpCapableConnection{fakeConnection: &fakeConnection{}, client: client}
+	manager := NewManager(&singleConnector{conn: conn}, &fakePublisher{})
+	profile := &domain.HostProfile{
+		Host: "example.com", Port: 22, Username: "demo", AuthMethod: domain.AuthPassword,
+	}
+	info, err := manager.Connect(profile, domain.Credential{Password: "p"})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+
+	first, err := manager.OpenSFTP(info.ID)
+	if err != nil {
+		t.Fatalf("OpenSFTP first: %v", err)
+	}
+	second, err := manager.OpenSFTP(info.ID)
+	if err != nil {
+		t.Fatalf("OpenSFTP second: %v", err)
+	}
+	if first != second || conn.opens != 1 {
+		t.Fatalf("OpenSFTP should reuse client: opens=%d, same=%v", conn.opens, first == second)
+	}
+
+	if err := manager.Disconnect(info.ID); err != nil {
+		t.Fatalf("Disconnect: %v", err)
+	}
+	if _, err := manager.OpenSFTP(info.ID); !errors.Is(err, domain.ErrSessionNotFound) {
+		t.Fatalf("OpenSFTP after disconnect = %v, want ErrSessionNotFound", err)
+	}
+}

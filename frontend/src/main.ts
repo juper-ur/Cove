@@ -29,6 +29,7 @@ import {
     type WindTermScanResult,
 } from "../bindings/github.com/juper-ur/Cove/internal/domain/models.js";
 import * as EventNames from "../bindings/events/index.js";
+import { formatError } from "./errors.js";
 import { SFTPPanel } from "./sftp.js";
 
 // 兼容旧版 ssh-terminal.* 本地存储键：首次以 Cove 名称启动时迁移并清理旧键。
@@ -464,16 +465,6 @@ function showToast(message: string): void {
     toast.classList.remove("hidden");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.add("hidden"), 8000);
-}
-
-// Wails 绑定返回的 RuntimeError 是 Error 子类，直接 formatError(err) 会带上
-// "RuntimeError: " 前缀；统一提取 message，避免错误提示出现内部类名前缀。
-function formatError(err: unknown): string {
-    if (err instanceof Error) {
-        const message = err.message.trim();
-        return message === "" ? (err.name || "未知错误") : message;
-    }
-    return typeof err === "string" ? err : String(err);
 }
 
 function setStatus(text: string): void {

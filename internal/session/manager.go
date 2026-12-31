@@ -21,6 +21,10 @@ const (
 type entry struct {
 	info domain.SessionInfo
 	conn domain.SSHConnection
+
+	// sftp 为会话级复用的 SFTP 通道，由会话管理器统一持有与释放。
+	sftpMu sync.Mutex
+	sftp   domain.SFTPClient
 }
 
 // Manager 协调 SSH 连接器与事件发布器，同时维护会话表。
@@ -240,13 +244,21 @@ func (m *Manager) Resize(id string, cols, rows uint16) error {
 	return nil
 }
 
-// OpenSFTP 在指定 SSH 会话的底层连接上打开 SFTP 通道；本地终端会话不支持。
+// OpenSFTP 返回指定 SSH 会话的 SFTP 通道；同一会话首次调用时创建，之后复用，
+// 会话关闭时由底层连接统一释放。本地终端会话不支持。
 func (m *Manager) OpenSFTP(id string) (domain.SFTPClient, error) {
-	conn, err := m.lookupConn(id)
-	if err != nil {
-		return nil, err
+	m.mu.RLock()
+	item, ok := m.sessions[id]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, domain.ErrSessionNotFound
 	}
-	opener, ok := conn.(domain.SFTPOpener)
+	item.sftpMu.Lock()
+	defer item.sftpMu.Unlock()
+	if item.sftp != nil {
+		return item.sftp, nil
+	}
+	opener, ok := item.conn.(domain.SFTPOpener)
 	if !ok {
 		return nil, fmt.Errorf("当前会话不支持 SFTP（仅 SSH 会话可用）")
 	}
@@ -254,6 +266,7 @@ func (m *Manager) OpenSFTP(id string) (domain.SFTPClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开 SFTP 通道失败: %w", err)
 	}
+	item.sftp = client
 	return client, nil
 }
 

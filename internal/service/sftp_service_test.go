@@ -15,7 +15,6 @@ type fakeSFTPClient struct {
 	deletedPath string
 	downloadOut string
 	uploadNames []string
-	closed      bool
 }
 
 func (f *fakeSFTPClient) Getwd() (string, error) { return "/home/demo", nil }
@@ -42,7 +41,7 @@ func (f *fakeSFTPClient) Download(remotePath, localPath string) error {
 	f.downloadOut = remotePath + "->" + localPath
 	return nil
 }
-func (f *fakeSFTPClient) Close() error { f.closed = true; return nil }
+func (f *fakeSFTPClient) Close() error { return nil }
 
 type fakeOpener struct {
 	client *fakeSFTPClient
@@ -84,9 +83,6 @@ func TestSFTPFileService_OpenListUploadDownload(t *testing.T) {
 	if _, err := svc.List("s1", "/home/demo"); err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if opener.calls != 1 {
-		t.Fatalf("OpenSFTP calls = %d, want 1 (reuse per session)", opener.calls)
-	}
 	if _, err := svc.Upload("s1", "/home/demo"); err != nil || len(client.uploadNames) != 1 {
 		t.Fatalf("Upload = %v, %v", err, client.uploadNames)
 	}
@@ -99,7 +95,7 @@ func TestSFTPFileService_OpenListUploadDownload(t *testing.T) {
 	}
 }
 
-func TestSFTPFileService_MutationsAndClose(t *testing.T) {
+func TestSFTPFileService_Mutations(t *testing.T) {
 	client := &fakeSFTPClient{}
 	svc := NewSFTPFileService(&fakeOpener{client: client}, &fakeDialogs{})
 
@@ -112,9 +108,6 @@ func TestSFTPFileService_MutationsAndClose(t *testing.T) {
 	}
 	if err := svc.Delete("s1", "/home/demo/a.txt"); err != nil || client.deletedPath != "/home/demo/a.txt" {
 		t.Fatalf("Delete = %v, path = %q", err, client.deletedPath)
-	}
-	if err := svc.Close("s1"); err != nil || !client.closed {
-		t.Fatalf("Close = %v, closed = %v", err, client.closed)
 	}
 }
 

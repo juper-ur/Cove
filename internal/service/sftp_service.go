@@ -5,33 +5,25 @@ import (
 	"fmt"
 	"path"
 	"strings"
-	"sync"
 
 	"github.com/juper-ur/Cove/internal/domain"
 )
 
-// sftpSessionOpener 抽象按会话打开 SFTP 通道的能力，便于服务层单元测试。
+// sftpSessionOpener 抽象按会话获取 SFTP 通道的能力，便于服务层单元测试。
 type sftpSessionOpener interface {
 	OpenSFTP(sessionID string) (domain.SFTPClient, error)
 }
 
 // SFTPFileService 暴露当前 SSH 会话上的 SFTP 文件浏览与传输能力。
-// 每个终端会话最多复用一个 SFTP 通道，会话断开时由底层连接统一关闭。
+// 服务本身无状态：SFTP 通道的创建、复用与释放均由会话管理器统一负责。
 type SFTPFileService struct {
 	manager sftpSessionOpener
 	dialogs FileDialogs
-
-	mu      sync.Mutex
-	clients map[string]domain.SFTPClient
 }
 
 // NewSFTPFileService 创建 SFTP 文件服务。
 func NewSFTPFileService(manager sftpSessionOpener, dialogs FileDialogs) *SFTPFileService {
-	return &SFTPFileService{
-		manager: manager,
-		dialogs: dialogs,
-		clients: make(map[string]domain.SFTPClient),
-	}
+	return &SFTPFileService{manager: manager, dialogs: dialogs}
 }
 
 // Open 为指定会话打开 SFTP 通道并返回远端初始工作目录。
@@ -42,7 +34,7 @@ func (s *SFTPFileService) Open(sessionID string) (string, error) {
 	}
 	dir, err := client.Getwd()
 	if err != nil {
-		return "", fmt.Errorf("获取远端当前目录失败: %w", err)
+		return "", fmt.Errorf("获取 SFTP 初始目录失败: %w", err)
 	}
 	return dir, nil
 }
@@ -55,7 +47,7 @@ func (s *SFTPFileService) List(sessionID, remotePath string) ([]domain.SFTPEntry
 	}
 	entries, err := client.List(remotePath)
 	if err != nil {
-		return nil, fmt.Errorf("读取远端目录失败: %w", err)
+		return nil, fmt.Errorf("列出目录 %q 失败: %w", remotePath, err)
 	}
 	return entries, nil
 }
@@ -119,7 +111,7 @@ func (s *SFTPFileService) Mkdir(sessionID, parentPath, name string) error {
 		return err
 	}
 	if err := client.Mkdir(path.Join(parentPath, name)); err != nil {
-		return fmt.Errorf("创建远端目录失败: %w", err)
+		return fmt.Errorf("创建目录 %q 失败: %w", path.Join(parentPath, name), err)
 	}
 	return nil
 }
@@ -136,8 +128,9 @@ func (s *SFTPFileService) Rename(sessionID, remotePath, newName string) error {
 	if err != nil {
 		return err
 	}
-	if err := client.Rename(remotePath, path.Join(path.Dir(remotePath), newName)); err != nil {
-		return fmt.Errorf("重命名远端条目失败: %w", err)
+	target := path.Join(path.Dir(remotePath), newName)
+	if err := client.Rename(remotePath, target); err != nil {
+		return fmt.Errorf("重命名 %q 失败: %w", remotePath, err)
 	}
 	return nil
 }
@@ -158,37 +151,14 @@ func (s *SFTPFileService) Delete(sessionID, remotePath string) error {
 	return nil
 }
 
-// Close 关闭并移除指定会话的 SFTP 通道。
-func (s *SFTPFileService) Close(sessionID string) error {
-	s.mu.Lock()
-	client, ok := s.clients[sessionID]
-	if ok {
-		delete(s.clients, sessionID)
-	}
-	s.mu.Unlock()
-	if !ok {
-		return nil
-	}
-	if err := client.Close(); err != nil {
-		return fmt.Errorf("关闭 SFTP 通道失败: %w", err)
-	}
-	return nil
-}
-
 func (s *SFTPFileService) clientFor(sessionID string) (domain.SFTPClient, error) {
 	if sessionID == "" {
 		return nil, domain.ErrSessionNotFound
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if client, ok := s.clients[sessionID]; ok {
-		return client, nil
 	}
 	client, err := s.manager.OpenSFTP(sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("获取 SFTP 通道失败: %w", err)
 	}
-	s.clients[sessionID] = client
 	return client, nil
 }
 

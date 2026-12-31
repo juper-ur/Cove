@@ -1,5 +1,14 @@
 import * as SFTPFileService from "../bindings/github.com/juper-ur/Cove/internal/service/sftpfileservice.js";
 import { SessionKind, type SFTPEntry } from "../bindings/github.com/juper-ur/Cove/internal/domain/models.js";
+import { formatError } from "./errors.js";
+import { SftpDialogs } from "./sftpDialogs.js";
+import {
+    formatSize,
+    formatTime,
+    joinRemotePath,
+    normalizeRemotePath,
+    parentRemotePath,
+} from "./sftpUtils.js";
 
 export interface SFTPActiveSession {
     id: string;
@@ -11,96 +20,6 @@ export interface SFTPPanelDeps {
     getActiveSession(): SFTPActiveSession | null;
     showToast(message: string): void;
     setStatus(text: string): void;
-}
-
-interface PromptOptions {
-    title: string;
-    subtitle: string;
-    initial: string;
-    okLabel?: string;
-}
-
-function formatError(err: unknown): string {
-    if (err instanceof Error) {
-        const message = err.message.trim();
-        return message === "" ? (err.name || "未知错误") : message;
-    }
-    return typeof err === "string" ? err : String(err);
-}
-
-function normalizeRemotePath(input: string): string {
-    const raw = input.trim();
-    if (raw === "") {
-        return "";
-    }
-    const parts: string[] = [];
-    for (const seg of raw.split("/")) {
-        if (seg === "" || seg === ".") {
-            continue;
-        }
-        if (seg === "..") {
-            parts.pop();
-            continue;
-        }
-        parts.push(seg);
-    }
-    return `/${parts.join("/")}`;
-}
-
-function joinRemotePath(dir: string, name: string): string {
-    const base = dir === "/" ? "" : dir.replace(/\/+$/, "");
-    return `${base}/${name}`;
-}
-
-function parentRemotePath(remotePath: string): string {
-    const clean = normalizeRemotePath(remotePath);
-    if (clean === "/" || clean === "") {
-        return "/";
-    }
-    const idx = clean.lastIndexOf("/");
-    return idx <= 0 ? "/" : clean.slice(0, idx);
-}
-
-function validateEntryName(name: string): string | null {
-    if (name.trim() === "") {
-        return "名称不能为空";
-    }
-    if (name === "." || name === "..") {
-        return "名称不能为 . 或 ..";
-    }
-    if (/[/\\]/.test(name) || name.includes("\x00")) {
-        return "名称不能包含路径分隔符";
-    }
-    return null;
-}
-
-function formatSize(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes < 0) {
-        return "";
-    }
-    if (bytes < 1024) {
-        return `${bytes} B`;
-    }
-    const units = ["KB", "MB", "GB", "TB"];
-    let value = bytes / 1024;
-    let index = 0;
-    while (value >= 1024 && index < units.length - 1) {
-        value /= 1024;
-        index++;
-    }
-    return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[index]}`;
-}
-
-function formatTime(value?: string): string {
-    if (!value) {
-        return "";
-    }
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) {
-        return "";
-    }
-    const pad = (n: number): string => String(n).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 // SFTP 文件面板：依附当前激活的 SSH 会话，提供目录浏览、上传、下载、新建/重命名/删除。
@@ -115,20 +34,7 @@ export class SFTPPanel {
     private readonly upBtn: HTMLButtonElement;
     private readonly uploadBtn: HTMLButtonElement;
     private readonly mkdirBtn: HTMLButtonElement;
-
-    private readonly promptModal: HTMLDivElement;
-    private readonly promptTitle: HTMLHeadingElement;
-    private readonly promptSub: HTMLParagraphElement;
-    private readonly promptInput: HTMLInputElement;
-    private readonly promptError: HTMLParagraphElement;
-    private promptResolver: ((value: string | null) => void) | null = null;
-
-    private readonly confirmModal: HTMLDivElement;
-    private readonly confirmTitle: HTMLHeadingElement;
-    private readonly confirmSub: HTMLParagraphElement;
-    private readonly confirmText: HTMLParagraphElement;
-    private readonly confirmOk: HTMLButtonElement;
-    private confirmResolver: ((value: boolean) => void) | null = null;
+    private readonly dialogs = new SftpDialogs();
 
     private visible = false;
     private sessionId = "";
@@ -148,20 +54,7 @@ export class SFTPPanel {
         this.uploadBtn = this.requireEl<HTMLButtonElement>("sftp-upload");
         this.mkdirBtn = this.requireEl<HTMLButtonElement>("sftp-mkdir");
 
-        this.promptModal = this.requireEl<HTMLDivElement>("sftp-prompt-modal");
-        this.promptTitle = this.requireEl<HTMLHeadingElement>("sftp-prompt-title");
-        this.promptSub = this.requireEl<HTMLParagraphElement>("sftp-prompt-sub");
-        this.promptInput = this.requireEl<HTMLInputElement>("sftp-prompt-input");
-        this.promptError = this.requireEl<HTMLParagraphElement>("sftp-prompt-error");
-
-        this.confirmModal = this.requireEl<HTMLDivElement>("sftp-confirm-modal");
-        this.confirmTitle = this.requireEl<HTMLHeadingElement>("sftp-confirm-title");
-        this.confirmSub = this.requireEl<HTMLParagraphElement>("sftp-confirm-sub");
-        this.confirmText = this.requireEl<HTMLParagraphElement>("sftp-confirm-text");
-        this.confirmOk = this.requireEl<HTMLButtonElement>("sftp-confirm-ok");
-
         this.bindPanelEvents();
-        this.bindDialogEvents();
         this.setToolbarEnabled(false);
     }
 
@@ -194,12 +87,9 @@ export class SFTPPanel {
     close(): void {
         this.visible = false;
         this.panel.classList.add("hidden");
-        if (this.sessionId) {
-            const closingId = this.sessionId;
-            this.sessionId = "";
-            this.currentPath = "";
-            void SFTPFileService.Close(closingId).catch(() => undefined);
-        }
+        this.sessionId = "";
+        this.currentPath = "";
+        this.loadSeq++;
     }
 
     // 当前激活标签页变化或会话状态变化时由主模块调用。
@@ -218,26 +108,22 @@ export class SFTPPanel {
         void this.attach(session.id);
     }
 
-    // 标签页关闭前调用：若正显示该会话则断开 SFTP 通道并恢复到占位状态。
+    // 标签页关闭前调用：若正显示该会话则恢复到占位状态，不关闭复用中的 SFTP 通道。
     onSessionClosed(sessionId: string): void {
         if (this.sessionId !== sessionId) {
             return;
         }
         this.sessionId = "";
         this.currentPath = "";
-        void SFTPFileService.Close(sessionId).catch(() => undefined);
+        this.loadSeq++;
         if (this.visible) {
             this.setPlaceholder("请先打开一个 SSH 会话");
         }
     }
 
     private detach(reason: string): void {
-        if (this.sessionId) {
-            const old = this.sessionId;
-            this.sessionId = "";
-            this.currentPath = "";
-            void SFTPFileService.Close(old).catch(() => undefined);
-        }
+        this.sessionId = "";
+        this.currentPath = "";
         this.loadSeq++;
         this.setPlaceholder(reason);
     }
@@ -255,12 +141,6 @@ export class SFTPPanel {
     }
 
     private async attach(sessionId: string): Promise<void> {
-        if (this.sessionId && this.sessionId !== sessionId) {
-            const previous = this.sessionId;
-            this.sessionId = "";
-            this.currentPath = "";
-            void SFTPFileService.Close(previous).catch(() => undefined);
-        }
         this.sessionId = sessionId;
         this.currentPath = "";
         this.setToolbarEnabled(false);
@@ -492,7 +372,7 @@ export class SFTPPanel {
         if (!this.sessionId || this.working) {
             return;
         }
-        const name = await this.openPrompt({
+        const name = await this.dialogs.askName({
             title: "新建文件夹",
             subtitle: this.currentPath,
             initial: "",
@@ -501,25 +381,18 @@ export class SFTPPanel {
         if (name === null) {
             return;
         }
-        this.setWorking(true);
-        try {
-            await SFTPFileService.Mkdir(this.sessionId, this.currentPath, name);
-            this.deps.showToast(`已创建文件夹 ${name}`);
-            await this.loadList();
-        } catch (err) {
-            const message = formatError(err);
-            this.setMessage(message, true);
-            this.deps.showToast(`新建文件夹失败：${message}`);
-        } finally {
-            this.setWorking(false);
-        }
+        await this.runMutation(
+            "新建文件夹失败",
+            (sessionId) => SFTPFileService.Mkdir(sessionId, this.currentPath, name),
+            `已创建文件夹 ${name}`,
+        );
     }
 
     private async rename(entry: SFTPEntry): Promise<void> {
         if (!this.sessionId || this.working) {
             return;
         }
-        const name = await this.openPrompt({
+        const name = await this.dialogs.askName({
             title: "重命名",
             subtitle: entry.path,
             initial: entry.name,
@@ -528,18 +401,11 @@ export class SFTPPanel {
         if (name === null || name === entry.name) {
             return;
         }
-        this.setWorking(true);
-        try {
-            await SFTPFileService.Rename(this.sessionId, entry.path, name);
-            this.deps.showToast(`已重命名为 ${name}`);
-            await this.loadList();
-        } catch (err) {
-            const message = formatError(err);
-            this.setMessage(message, true);
-            this.deps.showToast(`重命名失败：${message}`);
-        } finally {
-            this.setWorking(false);
-        }
+        await this.runMutation(
+            "重命名失败",
+            (sessionId) => SFTPFileService.Rename(sessionId, entry.path, name),
+            `已重命名为 ${name}`,
+        );
     }
 
     private async remove(entry: SFTPEntry): Promise<void> {
@@ -549,19 +415,36 @@ export class SFTPPanel {
         const text = entry.isDir
             ? `确认删除远端空目录「${entry.name}」？\n仅支持删除空目录，目录非空时会失败；操作不可撤销。`
             : `确认删除远端文件「${entry.name}」？\n删除后无法恢复。`;
-        const ok = await this.openConfirm(entry.isDir ? "删除目录" : "删除文件", entry.path, text);
+        const ok = await this.dialogs.confirm(entry.isDir ? "删除目录" : "删除文件", entry.path, text);
         if (!ok) {
+            return;
+        }
+        await this.runMutation(
+            "删除失败",
+            (sessionId) => SFTPFileService.Delete(sessionId, entry.path),
+            `已删除 ${entry.name}`,
+        );
+    }
+
+    // 统一处理远端目录变更操作的忙碌状态、错误提示与列表刷新。
+    private async runMutation(
+        failureLabel: string,
+        operation: (sessionId: string) => Promise<void>,
+        successMessage: string,
+    ): Promise<void> {
+        const sessionId = this.sessionId;
+        if (!sessionId) {
             return;
         }
         this.setWorking(true);
         try {
-            await SFTPFileService.Delete(this.sessionId, entry.path);
-            this.deps.showToast(`已删除 ${entry.name}`);
+            await operation(sessionId);
+            this.deps.showToast(successMessage);
             await this.loadList();
         } catch (err) {
             const message = formatError(err);
             this.setMessage(message, true);
-            this.deps.showToast(`删除失败：${message}`);
+            this.deps.showToast(`${failureLabel}：${message}`);
         } finally {
             this.setWorking(false);
         }
@@ -612,94 +495,5 @@ export class SFTPPanel {
             void this.createFolder();
         });
         this.requireEl<HTMLButtonElement>("sftp-close").addEventListener("click", () => this.close());
-    }
-
-    private bindDialogEvents(): void {
-        const promptCancelButtons = ["sftp-prompt-x", "sftp-prompt-cancel"];
-        for (const id of promptCancelButtons) {
-            this.requireEl<HTMLButtonElement>(id).addEventListener("click", () => this.finishPrompt(null));
-        }
-        this.requireEl<HTMLButtonElement>("sftp-prompt-ok").addEventListener("click", () => this.submitPrompt());
-        this.promptInput.addEventListener("keydown", (event) => {
-            if (event.isComposing) {
-                return;
-            }
-            if (event.key === "Enter") {
-                event.preventDefault();
-                this.submitPrompt();
-            } else if (event.key === "Escape") {
-                event.preventDefault();
-                this.finishPrompt(null);
-            }
-        });
-        this.promptInput.addEventListener("input", () => this.promptError.classList.add("hidden"));
-        this.promptModal.addEventListener("mousedown", (event) => {
-            if (event.target === this.promptModal) {
-                this.finishPrompt(null);
-            }
-        });
-
-        const confirmCancelButtons = ["sftp-confirm-x", "sftp-confirm-cancel"];
-        for (const id of confirmCancelButtons) {
-            this.requireEl<HTMLButtonElement>(id).addEventListener("click", () => this.finishConfirm(false));
-        }
-        this.confirmOk.addEventListener("click", () => this.finishConfirm(true));
-        this.confirmModal.addEventListener("mousedown", (event) => {
-            if (event.target === this.confirmModal) {
-                this.finishConfirm(false);
-            }
-        });
-    }
-
-    private openPrompt(options: PromptOptions): Promise<string | null> {
-        this.promptTitle.textContent = options.title;
-        this.promptSub.textContent = options.subtitle;
-        this.promptInput.value = options.initial;
-        this.promptError.textContent = "";
-        this.promptError.classList.add("hidden");
-        this.requireEl<HTMLButtonElement>("sftp-prompt-ok").textContent = options.okLabel ?? "确定";
-        this.promptModal.classList.remove("hidden");
-        this.promptInput.focus();
-        this.promptInput.select();
-        return new Promise((resolve) => {
-            this.promptResolver = resolve;
-        });
-    }
-
-    private submitPrompt(): void {
-        const value = this.promptInput.value.trim();
-        const error = validateEntryName(value);
-        if (error) {
-            this.promptError.textContent = error;
-            this.promptError.classList.remove("hidden");
-            this.promptInput.focus();
-            return;
-        }
-        this.finishPrompt(value);
-    }
-
-    private finishPrompt(value: string | null): void {
-        this.promptModal.classList.add("hidden");
-        const resolver = this.promptResolver;
-        this.promptResolver = null;
-        resolver?.(value);
-    }
-
-    private openConfirm(title: string, subtitle: string, text: string): Promise<boolean> {
-        this.confirmTitle.textContent = title;
-        this.confirmSub.textContent = subtitle;
-        this.confirmText.textContent = text;
-        this.confirmModal.classList.remove("hidden");
-        this.confirmOk.focus();
-        return new Promise((resolve) => {
-            this.confirmResolver = resolve;
-        });
-    }
-
-    private finishConfirm(value: boolean): void {
-        this.confirmModal.classList.add("hidden");
-        const resolver = this.confirmResolver;
-        this.confirmResolver = null;
-        resolver?.(value);
     }
 }
