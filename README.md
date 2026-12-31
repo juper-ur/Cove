@@ -23,7 +23,7 @@ Go 1.26.12 与 `wails3` v3.0.0 已安装；构建依赖 Git Bash 的 POSIX 工�
 ```powershell
 $env:Path = 'C:\Program Files\Git\usr\bin;' + [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';C:\Windows\System32\WindowsPowerShell\v1.0;' + (Join-Path $env:USERPROFILE '.local\nsis-3.13\nsis-3.13\Bin');
 $env:GOROOT = [Environment]::GetEnvironmentVariable('GOROOT','User');
-Set-Location '<项目目录>';   # 例如 D:\CODE\my-terminal\ssh-terminal
+Set-Location '<项目目录>';   # 例如 D:\CODE\Cove\Cove
 ```
 
 ## 构建与打包命令

@@ -129,9 +129,9 @@ if ($Install) {
     if ($NoPackage) {
         Write-Warning '指定了 -Install，但 -NoPackage 不会生成安装包，跳过安装'
     } else {
-        $running = @(Get-Process -Name 'ssh-terminal' -ErrorAction SilentlyContinue)
+        $running = @(Get-Process -Name 'cove' -ErrorAction SilentlyContinue)
         if ($running.Count -gt 0) {
-            Write-Warning "检测到 ssh-terminal 正在运行（PID: $($running.Id -join ', ')），无法覆盖已安装文件，请先退出应用后重新执行 -Install"
+            Write-Warning "检测到 cove 正在运行（PID: $($running.Id -join ', ')），无法覆盖已安装文件，请先退出应用后重新执行 -Install"
         } else {
             Write-Host '==> 静默安装新版本' -ForegroundColor Cyan
             $installProc = Start-Process -FilePath $installerPath -ArgumentList '/S' -Wait -PassThru
