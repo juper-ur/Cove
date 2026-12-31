@@ -48,3 +48,7 @@ build/android/gen/
 # Wails 自动生成文件（wails3 generate bindings / wails build 产出）
 frontend/bindings
 build/windows/nsis/wails_tools.nsh
+
+# macOS 本机构建产物
+.DS_Store
+build/darwin/Assets.car
