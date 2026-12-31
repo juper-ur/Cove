@@ -29,6 +29,7 @@ import {
     type WindTermScanResult,
 } from "../bindings/github.com/juper-ur/Cove/internal/domain/models.js";
 import * as EventNames from "../bindings/events/index.js";
+import { SFTPPanel } from "./sftp.js";
 
 // 兼容旧版 ssh-terminal.* 本地存储键：首次以 Cove 名称启动时迁移并清理旧键。
 const LEGACY_STORAGE_KEYS: ReadonlyArray<readonly [string, string]> = [
@@ -456,6 +457,7 @@ const setScrollback = el<HTMLInputElement>("set-scrollback");
 const setCursorBlink = el<HTMLInputElement>("set-cursor-blink");
 const newTabBtn = el<HTMLButtonElement>("btn-new-tab");
 const newTabMenu = el<HTMLDivElement>("new-tab-menu");
+let sftpPanel: SFTPPanel | null = null;
 
 function showToast(message: string): void {
     toast.textContent = message;
@@ -471,7 +473,7 @@ function formatError(err: unknown): string {
         const message = err.message.trim();
         return message === "" ? (err.name || "未知错误") : message;
     }
-    return formatError(err);
+    return typeof err === "string" ? err : String(err);
 }
 
 function setStatus(text: string): void {
@@ -748,6 +750,7 @@ function activateSession(id: string): void {
         }
     }
     emptyState.classList.add("hidden");
+    sftpPanel?.syncWithActiveSession();
 }
 
 function removeSession(id: string): void {
@@ -772,11 +775,13 @@ function removeSession(id: string): void {
             statusConn.textContent = "";
         }
     }
+    sftpPanel?.syncWithActiveSession();
 }
 
 // 关闭标签页：已连接的会话通知后端断开；连接中或失败的标签页直接移除。
 function closeSessionTab(view: SessionView): void {
     const id = view.info.id;
+    sftpPanel?.onSessionClosed(id);
     if (view.phase === "active") {
         void ConnectionService.Disconnect(id).catch((err: unknown) => {
             showToast(formatError(err));
@@ -1425,6 +1430,7 @@ function upgradeViewToTerminal(view: SessionView, info: SessionInfo): void {
     mountTerminal(view);
     if (activeID === info.id) {
         statusConn.textContent = formatConnection(info);
+        sftpPanel?.syncWithActiveSession();
     }
 }
 
@@ -3050,6 +3056,12 @@ const MENU_DEFINITIONS: MenuDefinition[] = [
                 action: () => setSidebarCollapsed(!appRoot.classList.contains("sidebar-collapsed"), true),
             },
             { label: "恢复默认侧栏宽度", action: () => applySidebarWidth(SIDEBAR_DEFAULT, true) },
+            { separator: true },
+            {
+                label: "SFTP 文件传输",
+                checked: sftpPanel?.isOpen() ?? false,
+                action: () => sftpPanel?.toggle(),
+            },
         ],
     },
     {
@@ -3123,9 +3135,23 @@ Events.On(EventNames.UpdateProgress, (event) => {
     handleUpdateProgress(event.data as UpdateProgress);
 });
 
+sftpPanel = new SFTPPanel({
+    getActiveSession: () => {
+        if (activeID === null) {
+            return null;
+        }
+        const view = views.get(activeID);
+        if (!view || view.phase !== "active") {
+            return null;
+        }
+        return { id: view.info.id, kind: view.info.kind, name: view.info.name };
+    },
+    showToast,
+    setStatus,
+});
+
 initMenubar();
-initWindowControls();
-initWindTermWizard();
+initWindowControls();initWindTermWizard();
 initSettingsModal();
 initInfoModal();
 initNewTabButton();

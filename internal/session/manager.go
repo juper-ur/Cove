@@ -240,6 +240,23 @@ func (m *Manager) Resize(id string, cols, rows uint16) error {
 	return nil
 }
 
+// OpenSFTP 在指定 SSH 会话的底层连接上打开 SFTP 通道；本地终端会话不支持。
+func (m *Manager) OpenSFTP(id string) (domain.SFTPClient, error) {
+	conn, err := m.lookupConn(id)
+	if err != nil {
+		return nil, err
+	}
+	opener, ok := conn.(domain.SFTPOpener)
+	if !ok {
+		return nil, fmt.Errorf("当前会话不支持 SFTP（仅 SSH 会话可用）")
+	}
+	client, err := opener.OpenSFTP()
+	if err != nil {
+		return nil, fmt.Errorf("打开 SFTP 通道失败: %w", err)
+	}
+	return client, nil
+}
+
 // Disconnect 关闭指定会话并发布断开状态。
 // 先从会话表摘除再关闭连接，保证关闭期间的新输出仍按原会话 ID 路由。
 func (m *Manager) Disconnect(id string) error {

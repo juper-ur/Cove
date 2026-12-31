@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/juper-ur/Cove/internal/domain"
+	"github.com/juper-ur/Cove/internal/sftpclient"
 	"github.com/juper-ur/Cove/internal/store"
 )
 
@@ -254,6 +255,10 @@ type cryptoConnection struct {
 	stdin         io.WriteCloser
 	stopKeepalive chan struct{}
 
+	sftpMu      sync.Mutex
+	sftpClients []domain.SFTPClient
+	closed      bool
+
 	closeOnce sync.Once
 	closeErr  error
 	wg        sync.WaitGroup
@@ -293,13 +298,36 @@ func (c *cryptoConnection) Resize(cols, rows uint16) error {
 	return nil
 }
 
-// Close 按「输入管道 → 会话 → 客户端 → 等待输出 goroutine」顺序关闭，
+// OpenSFTP 在已有 SSH 连接上打开独立 SFTP 通道，并登记以便会话关闭时一起释放。
+func (c *cryptoConnection) OpenSFTP() (domain.SFTPClient, error) {
+	c.sftpMu.Lock()
+	defer c.sftpMu.Unlock()
+	if c.closed {
+		return nil, errors.New("SSH 会话已关闭")
+	}
+	client, err := sftpclient.New(c.client)
+	if err != nil {
+		return nil, err
+	}
+	c.sftpClients = append(c.sftpClients, client)
+	return client, nil
+}
+
+// Close 按「输入管道 → 会话 → SFTP 通道 → 客户端 → 等待输出 goroutine」顺序关闭，
 // 避免底层连接先关闭导致输出泵提前退出或事件乱序。
 func (c *cryptoConnection) Close() error {
 	c.closeOnce.Do(func() {
 		close(c.stopKeepalive)
 		_ = c.stdin.Close()
 		_ = c.session.Close()
+		c.sftpMu.Lock()
+		c.closed = true
+		sftpClients := c.sftpClients
+		c.sftpClients = nil
+		c.sftpMu.Unlock()
+		for _, client := range sftpClients {
+			_ = client.Close()
+		}
 		_ = c.client.Close()
 		c.wg.Wait()
 	})

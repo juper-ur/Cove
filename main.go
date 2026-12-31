@@ -89,6 +89,7 @@ func main() {
 	windowService := service.NewWindowService(actions)
 	fileService := service.NewFileService(fileDialogs)
 	windtermService := service.NewWindTermService(windterm.NewImporter(repo, creds), fileDialogs)
+	sftpService := service.NewSFTPFileService(manager, fileDialogs)
 	updater, err := update.NewUpdater(&update.Options{
 		CurrentVersion:  update.Version,
 		Source:          update.NewGitHubSource(update.DefaultRepository),
@@ -125,6 +126,7 @@ func main() {
 			application.NewService(fileService),
 			application.NewService(updateService),
 			application.NewService(windtermService),
+			application.NewService(sftpService),
 		},
 		OnShutdown: func() {
 			// 应用退出前关闭所有 SSH 会话，避免远端残留 PTY 进程。

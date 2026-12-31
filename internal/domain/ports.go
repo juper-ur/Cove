@@ -35,6 +35,23 @@ type Connector interface {
 	Connect(ctx context.Context, profile *HostProfile, cred Credential, onOutput func([]byte)) (SSHConnection, error)
 }
 
+// SFTPClient 抽象一条已打开的 SFTP 通道，用于远程文件浏览与传输。
+type SFTPClient interface {
+	Getwd() (string, error)
+	List(remotePath string) ([]SFTPEntry, error)
+	Mkdir(remotePath string) error
+	Rename(oldPath, newPath string) error
+	Delete(remotePath string) error
+	Upload(localPath, remoteDir string) error
+	Download(remotePath, localPath string) error
+	Close() error
+}
+
+// SFTPOpener 由支持 SFTP 子系统的 SSH 连接实现。
+type SFTPOpener interface {
+	OpenSFTP() (SFTPClient, error)
+}
+
 // HostKeyInspector 提供主机密钥指纹检查与显式信任能力。
 // 与 Connector 分离，遵循接口隔离原则，便于单独测试与替换。
 type HostKeyInspector interface {

@@ -109,6 +109,16 @@ type TerminalOutput struct {
 	Data      string `json:"data"`
 }
 
+// SFTPEntry 表示 SFTP 目录中的单个文件或目录条目。
+type SFTPEntry struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	IsDir   bool   `json:"isDir"`
+	Size    int64  `json:"size"`
+	ModTime string `json:"modTime,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+}
+
 // HostKeyInfo 描述服务端主机密钥的指纹与信任状态。
 type HostKeyInfo struct {
 	Address     string `json:"address"`
